@@ -1,0 +1,11 @@
+*.exe
+*.app/
+*.dmg
+*.zip
+*.log
+*.pdb
+/dist
+.DS_Store
+Thumbs.db
+configs/*.conf
+!configs/*.example

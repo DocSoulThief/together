@@ -1,0 +1,17 @@
+# Copy to: <Deskflow-dir>/settings/deskflow-server.conf (Windows Server)
+# Example layout: MacClient is on the LEFT of WinHost.
+# Swap left/right if your Mac is placed on the right side.
+section: links
+    WinHost:
+        left = MacClient
+    MacClient:
+        right = WinHost
+end
+
+section: options
+    relativeMouseMoves = false
+    clipboardSharing = true
+    switchDelay = 0
+    screenSaverSync = false
+    win32KeepForeground = true
+end

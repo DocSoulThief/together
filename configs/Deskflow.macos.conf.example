@@ -1,0 +1,21 @@
+# Copy to: ~/Library/Deskflow/Deskflow.conf (macOS Client)
+# Connects via local SSH reverse tunnel (127.0.0.1:24800) to bypass macOS Local Network Privacy
+# and ride over <1ms direct Gigabit Ethernet (with automatic Wi-Fi fallback).
+[log]
+level=Info
+
+[core]
+computerName=MacClient
+port=24800
+coreMode=1
+
+[gui]
+autoHide=true
+closeToTray=true
+startCoreWithGui=true
+
+[client]
+remoteHost=127.0.0.1
+
+[security]
+tlsEnabled=false
