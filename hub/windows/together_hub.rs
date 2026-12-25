@@ -11,15 +11,17 @@ use std::env;
 use std::ffi::c_void;
 use std::fs;
 use std::io::{Read, Write};
+use std::mem::{size_of, zeroed};
 use std::net::{TcpListener, TcpStream};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
-
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-use std::sync::{Arc, Mutex};
+use std::ptr::{null, null_mut};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const INDEX_HTML_FALLBACK: &str = include_str!("../web/index.html");
 
@@ -320,21 +322,223 @@ fn handle_http(mut stream: TcpStream, state: Arc<Mutex<HubState>>) {
 }
 
 type HWND = *mut c_void;
+type HINSTANCE = *mut c_void;
+type HICON = *mut c_void;
+type HMENU = *mut c_void;
+type WPARAM = usize;
 type LPARAM = isize;
+type LRESULT = isize;
 type BOOL = i32;
+type UINT = u32;
+type DWORD = u32;
+type WORD = u16;
 
 const SW_RESTORE: i32 = 9;
+const WM_DESTROY: UINT = 0x0002;
+const WM_COMMAND: UINT = 0x0111;
+const WM_LBUTTONUP: UINT = 0x0202;
+const WM_RBUTTONUP: UINT = 0x0205;
+const WM_APP_TRAY: UINT = 0x8001;
+const NIM_ADD: DWORD = 0;
+const NIM_DELETE: DWORD = 2;
+const NIF_MESSAGE: UINT = 1;
+const NIF_ICON: UINT = 2;
+const NIF_TIP: UINT = 4;
+const MF_STRING: UINT = 0;
+const MF_SEPARATOR: UINT = 0x0800;
+const TPM_BOTTOMALIGN: UINT = 0x0020;
+const TPM_LEFTALIGN: UINT = 0x0000;
+const IMAGE_ICON: UINT = 1;
+const LR_LOADFROMFILE: UINT = 0x0010;
+const LR_DEFAULTSIZE: UINT = 0x0040;
+const IDI_APPLICATION: *const u16 = 32512 as *const u16;
+
+const CMD_OPEN: usize = 2001;
+const CMD_START: usize = 2002;
+const CMD_STOP: usize = 2003;
+const CMD_QUIT: usize = 2004;
+
+#[repr(C)]
+struct POINT { x: i32, y: i32 }
+
+#[repr(C)]
+struct MSG { hwnd: HWND, message: UINT, w_param: WPARAM, l_param: LPARAM, time: DWORD, pt: POINT }
+
+#[repr(C)]
+struct WNDCLASSW {
+    style: UINT,
+    lpfn_wnd_proc: Option<unsafe extern "system" fn(HWND, UINT, WPARAM, LPARAM) -> LRESULT>,
+    cb_cls_extra: i32,
+    cb_wnd_extra: i32,
+    h_instance: HINSTANCE,
+    h_icon: HICON,
+    h_cursor: HICON,
+    h_br_background: *mut c_void,
+    lpsz_menu_name: *const u16,
+    lpsz_class_name: *const u16,
+}
+
+#[repr(C)]
+struct NOTIFYICONDATAW {
+    cb_size: DWORD,
+    hwnd: HWND,
+    u_id: UINT,
+    u_flags: UINT,
+    u_callback_message: UINT,
+    h_icon: HICON,
+    sz_tip: [u16; 128],
+    dw_state: DWORD,
+    dw_state_mask: DWORD,
+    sz_info: [u16; 256],
+    u_timeout_or_version: UINT,
+    sz_info_title: [u16; 64],
+    dw_info_flags: DWORD,
+    guid_item: [u8; 16],
+    h_balloon_icon: HICON,
+}
 
 #[link(name = "user32")]
 extern "system" {
-    fn EnumWindows(
-        lpEnumFunc: unsafe extern "system" fn(HWND, LPARAM) -> BOOL,
-        lParam: LPARAM,
-    ) -> BOOL;
+    fn EnumWindows(lpEnumFunc: unsafe extern "system" fn(HWND, LPARAM) -> BOOL, lParam: LPARAM) -> BOOL;
     fn GetWindowTextW(hWnd: HWND, lpString: *mut u16, nMaxCount: i32) -> i32;
     fn IsWindowVisible(hWnd: HWND) -> BOOL;
     fn ShowWindow(hWnd: HWND, nCmdShow: i32) -> BOOL;
     fn SetForegroundWindow(hWnd: HWND) -> BOOL;
+    fn RegisterClassW(lpWndClass: *const WNDCLASSW) -> WORD;
+    fn CreateWindowExW(dwExStyle: DWORD, lpClassName: *const u16, lpWindowName: *const u16, dwStyle: DWORD, x: i32, y: i32, nWidth: i32, nHeight: i32, hWndParent: HWND, hMenu: HMENU, hInstance: HINSTANCE, lpParam: *mut c_void) -> HWND;
+    fn DefWindowProcW(hWnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM) -> LRESULT;
+    fn GetMessageW(lpMsg: *mut MSG, hWnd: HWND, wMsgFilterMin: UINT, wMsgFilterMax: UINT) -> BOOL;
+    fn TranslateMessage(lpMsg: *const MSG) -> BOOL;
+    fn DispatchMessageW(lpMsg: *const MSG) -> LRESULT;
+    fn PostQuitMessage(nExitCode: i32);
+    fn LoadImageW(hInst: HINSTANCE, name: *const u16, r#type: UINT, cx: i32, cy: i32, fuLoad: UINT) -> HICON;
+    fn LoadIconW(hInstance: HINSTANCE, lpIconName: *const u16) -> HICON;
+    fn CreatePopupMenu() -> HMENU;
+    fn AppendMenuW(hMenu: HMENU, uFlags: UINT, uIDNewItem: usize, lpNewItem: *const u16) -> BOOL;
+    fn TrackPopupMenu(hMenu: HMENU, uFlags: UINT, x: i32, y: i32, nReserved: i32, hWnd: HWND, prcRect: *const c_void) -> BOOL;
+    fn DestroyMenu(hMenu: HMENU) -> BOOL;
+    fn GetCursorPos(lpPoint: *mut POINT) -> BOOL;
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetModuleHandleW(lpModuleName: *const u16) -> HINSTANCE;
+}
+
+#[link(name = "shell32")]
+extern "system" {
+    fn Shell_NotifyIconW(dwMessage: DWORD, lpData: *const NOTIFYICONDATAW) -> BOOL;
+}
+
+static HUB_STATE: OnceLock<Arc<Mutex<HubState>>> = OnceLock::new();
+static HUB_URL: OnceLock<String> = OnceLock::new();
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+unsafe extern "system" fn tray_wnd_proc(hwnd: HWND, msg: UINT, w_param: WPARAM, l_param: LPARAM) -> LRESULT {
+    match msg {
+        WM_APP_TRAY => {
+            let ev = (l_param & 0xFFFF) as UINT;
+            if ev == WM_LBUTTONUP {
+                if let Some(u) = HUB_URL.get() {
+                    open_app_window(u);
+                }
+            } else if ev == WM_RBUTTONUP {
+                let menu = CreatePopupMenu();
+                AppendMenuW(menu, MF_STRING, CMD_OPEN, wide("打开 Together 协同中枢").as_ptr());
+                AppendMenuW(menu, MF_SEPARATOR, 0, null());
+                AppendMenuW(menu, MF_STRING, CMD_START, wide("启动双端服务").as_ptr());
+                AppendMenuW(menu, MF_STRING, CMD_STOP, wide("停止双端服务").as_ptr());
+                AppendMenuW(menu, MF_SEPARATOR, 0, null());
+                AppendMenuW(menu, MF_STRING, CMD_QUIT, wide("退出 Together").as_ptr());
+                let mut pt = POINT { x: 0, y: 0 };
+                GetCursorPos(&mut pt);
+                SetForegroundWindow(hwnd);
+                TrackPopupMenu(menu, TPM_BOTTOMALIGN | TPM_LEFTALIGN, pt.x, pt.y, 0, hwnd, null());
+                DestroyMenu(menu);
+            }
+            0
+        }
+        WM_COMMAND => {
+            match w_param & 0xFFFF {
+                CMD_OPEN => {
+                    if let Some(u) = HUB_URL.get() { open_app_window(u); }
+                }
+                CMD_START => {
+                    if let Some(st) = HUB_STATE.get() { run_start_script(st, "left"); }
+                }
+                CMD_STOP => {
+                    if let Some(st) = HUB_STATE.get() { run_stop_script(st); }
+                }
+                CMD_QUIT => {
+                    if let Some(st) = HUB_STATE.get() { run_stop_script(st); }
+                    let mut nid: NOTIFYICONDATAW = zeroed();
+                    nid.cb_size = size_of::<NOTIFYICONDATAW>() as DWORD;
+                    nid.hwnd = hwnd;
+                    nid.u_id = 1;
+                    Shell_NotifyIconW(NIM_DELETE, &nid);
+                    PostQuitMessage(0);
+                }
+                _ => {}
+            }
+            0
+        }
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            0
+        }
+        _ => DefWindowProcW(hwnd, msg, w_param, l_param),
+    }
+}
+
+fn run_single_tray(ico_path: PathBuf) {
+    unsafe {
+        let hinst = GetModuleHandleW(null());
+        let cls = wide("TogetherHubUnifiedTray");
+        let wc = WNDCLASSW {
+            style: 0,
+            lpfn_wnd_proc: Some(tray_wnd_proc),
+            cb_cls_extra: 0,
+            cb_wnd_extra: 0,
+            h_instance: hinst,
+            h_icon: null_mut(),
+            h_cursor: null_mut(),
+            h_br_background: null_mut(),
+            lpsz_menu_name: null(),
+            lpsz_class_name: cls.as_ptr(),
+        };
+        RegisterClassW(&wc);
+        let hwnd = CreateWindowExW(0, cls.as_ptr(), wide("Together").as_ptr(), 0, 0, 0, 0, 0, null_mut(), null_mut(), hinst, null_mut());
+        let mut hicon = null_mut();
+        if ico_path.exists() {
+            let p_w = wide(&ico_path.to_string_lossy());
+            hicon = LoadImageW(null_mut(), p_w.as_ptr(), IMAGE_ICON, 32, 32, LR_LOADFROMFILE | LR_DEFAULTSIZE);
+        }
+        if hicon.is_null() {
+            hicon = LoadIconW(null_mut(), IDI_APPLICATION);
+        }
+        let mut nid: NOTIFYICONDATAW = zeroed();
+        nid.cb_size = size_of::<NOTIFYICONDATAW>() as DWORD;
+        nid.hwnd = hwnd;
+        nid.u_id = 1;
+        nid.u_flags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+        nid.u_callback_message = WM_APP_TRAY;
+        nid.h_icon = hicon;
+        let tip = wide("Together — 跨设备协同中枢 (点击打开)");
+        let n = tip.len().min(nid.sz_tip.len() - 1);
+        nid.sz_tip[..n].copy_from_slice(&tip[..n]);
+        Shell_NotifyIconW(NIM_ADD, &nid);
+
+        let mut msg: MSG = zeroed();
+        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        Shell_NotifyIconW(NIM_DELETE, &nid);
+        std::process::exit(0);
+    }
 }
 
 unsafe extern "system" fn enum_together_wnd(hwnd: HWND, lparam: LPARAM) -> BOOL {
@@ -438,6 +642,7 @@ fn main() {
         }
     };
 
+    let ico_path = root_dir.join("assets").join("together.ico");
     let state = Arc::new(Mutex::new(HubState {
         root_dir,
         mac_edge: "left".to_string(),
@@ -445,6 +650,8 @@ fn main() {
         link_rtt_ms: -1,
         last_action: "就绪".to_string(),
     }));
+    let _ = HUB_STATE.set(state.clone());
+    let _ = HUB_URL.set(url.clone());
 
     // Background link probe on startup + every 15s
     let st_probe = state.clone();
@@ -452,6 +659,17 @@ fn main() {
         loop {
             probe_link(&st_probe);
             thread::sleep(Duration::from_secs(15));
+        }
+    });
+
+    // HTTP server on background thread; main thread runs the single unified Win32 Tray icon!
+    let st_http = state.clone();
+    thread::spawn(move || {
+        for conn in listener.incoming() {
+            if let Ok(stream) = conn {
+                let st = st_http.clone();
+                thread::spawn(move || handle_http(stream, st));
+            }
         }
     });
 
@@ -463,10 +681,5 @@ fn main() {
         });
     }
 
-    for conn in listener.incoming() {
-        if let Ok(stream) = conn {
-            let st = state.clone();
-            thread::spawn(move || handle_http(stream, st));
-        }
-    }
+    run_single_tray(ico_path);
 }

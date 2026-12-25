@@ -61,14 +61,14 @@ if (-not $NoAudio -and (Test-Path $AudioRxExe)) {
     Start-Process -FilePath "ssh.exe" `
         -ArgumentList "-N","-o","ExitOnForwardFailure=yes","-o","ServerAliveInterval=30","-R","24801:127.0.0.1:24801","-R","24802:127.0.0.1:24802",$sshTarget `
         -WindowStyle Hidden
-    Start-Process -FilePath $AudioRxExe -ArgumentList "127.0.0.1:24801","127.0.0.1:24802"
+    Start-Process -FilePath $AudioRxExe -ArgumentList "127.0.0.1:24801","127.0.0.1:24802","--no-tray"
 }
 
 # 4. Launch Windows P2P InputBridge
 if (-not (Test-Path $InputPeerExe)) {
     throw "win-input-peer.exe not found at $InputPeerExe. Run input-bridge\windows\build.ps1 first."
 }
-$winPeerArgs = @("--listen","127.0.0.1:24803","--peer-edge",$MacEdge)
+$winPeerArgs = @("--listen","127.0.0.1:24803","--peer-edge",$MacEdge,"--no-tray")
 if ($SwapCmdCtrl) { $winPeerArgs += "--swap-cmd-ctrl" }
 Start-Process -FilePath $InputPeerExe -ArgumentList $winPeerArgs -Verb RunAs
 Start-Sleep -Milliseconds 800
@@ -80,7 +80,7 @@ if ($SwapCmdCtrl) { $inputArgs += " --swap-cmd-ctrl" }
 
 $remoteCmd = "open -n -a /Applications/MacInputBridge.app $inputArgs"
 if (-not $NoAudio) {
-    $audioArgs = if ($MuteMacLocal) { "--args --mute-local" } else { "--args --keep-local" }
+    $audioArgs = if ($MuteMacLocal) { "--args --mute-local --no-menubar" } else { "--args --keep-local --no-menubar" }
     $remoteCmd += "; open -n -a /Applications/MacAudioBridge.app $audioArgs"
 }
 ssh -o BatchMode=yes -o ConnectTimeout=5 $sshTarget $remoteCmd 2>$null

@@ -1324,6 +1324,7 @@ fn main() {
     let mut listen_addr = "127.0.0.1:24803".to_string();
     let mut peer_edge = EDGE_LEFT; // Default: Mac is on the LEFT of Windows
     let mut swap_mods = false;
+    let mut no_tray = false;
 
     let mut i = 1;
     while i < args.len() {
@@ -1342,6 +1343,10 @@ fn main() {
             }
             "--swap-cmd-ctrl" => {
                 swap_mods = true;
+                i += 1;
+            }
+            "--no-tray" => {
+                no_tray = true;
                 i += 1;
             }
             _ => i += 1,
@@ -1491,8 +1496,10 @@ fn main() {
             hinst,
             null_mut(),
         );
-        *shared().hwnd_ptr.lock().unwrap() = hwnd as usize;
-        update_tray_icon(hwnd, true);
+        *shared().hwnd_ptr.lock().unwrap() = if no_tray { 0 } else { hwnd as usize };
+        if !no_tray {
+            update_tray_icon(hwnd, true);
+        }
 
         // Register Raw Mouse Input (RIDEV_INPUTSINK receives deltas even in background!)
         let rid = RAWINPUTDEVICE {

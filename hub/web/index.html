@@ -4,403 +4,380 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Together — 跨设备协同中枢</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%231e3a8a'/%3E%3Cstop offset='48%25' stop-color='%234f46e5'/%3E%3Cstop offset='100%25' stop-color='%230ea5e9'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='12' y='12' width='232' height='232' rx='56' fill='url(%23g)'/%3E%3Cpath d='M68 104 H172 M150 84 L176 104 L150 124' fill='none' stroke='%23a5f3fc' stroke-width='16' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M188 152 H84 M106 132 L80 152 L106 172' fill='none' stroke='%236ee7b7' stroke-width='16' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cdefs%3E%3ClinearGradient id='bg' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%231e222b'/%3E%3Cstop offset='1' stop-color='%230b0d12'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='10' y='10' width='236' height='236' rx='58' fill='url(%23bg)' stroke='%23ffffff' stroke-opacity='0.14' stroke-width='4'/%3E%3Crect x='50' y='88' width='96' height='80' rx='40' fill='none' stroke='%23f8fafc' stroke-width='18'/%3E%3Crect x='110' y='88' width='96' height='80' rx='40' fill='none' stroke='%2394a3b8' stroke-width='18'/%3E%3C/svg%3E">
 <style>
   :root {
-    --bg: #070a10;
-    --card: rgba(17, 23, 35, 0.78);
-    --card-2: rgba(24, 32, 49, 0.85);
+    --bg: #09090b;
+    --panel: #111114;
+    --panel-2: #18181b;
+    --panel-hover: #1f1f24;
     --border: rgba(255, 255, 255, 0.08);
-    --border-hi: rgba(96, 165, 250, 0.5);
-    --text: #f1f5f9;
-    --muted: #8b9bb4;
-    --accent: #4f7cff;
-    --cyan: #38bdf8;
-    --emerald: #34d399;
-    --amber: #fbbf24;
-    --rose: #fb7185;
-    --radius: 18px;
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --text: #fafafa;
+    --text-2: #a1a1aa;
+    --text-3: #71717a;
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --danger: #ef4444;
+    --radius: 14px;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-    background:
-      radial-gradient(620px 340px at 10% -5%, rgba(79, 70, 229, 0.24), transparent 70%),
-      radial-gradient(520px 320px at 92% 0%, rgba(14, 165, 233, 0.18), transparent 68%),
-      radial-gradient(600px 400px at 50% 105%, rgba(16, 185, 129, 0.09), transparent 70%),
-      var(--bg);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
     color: var(--text);
     min-height: 100vh;
-    padding: 20px 24px 26px;
+    padding: 22px 26px 24px;
     user-select: none;
-    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
   }
-  .wrap { max-width: 1080px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+  .app { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
 
-  /* Top Nav */
-  .header {
-    display: flex; align-items: center; justify-content: space-between; gap: 16px;
-    background: var(--card); backdrop-filter: blur(18px);
-    border: 1px solid var(--border); border-radius: var(--radius);
-    padding: 13px 18px;
-    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.35);
+  /* Top Bar */
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding-bottom: 14px; border-bottom: 1px solid var(--border);
   }
-  .brand { display: flex; align-items: center; gap: 13px; }
-  .logo-svg { width: 40px; height: 40px; flex-shrink: 0; filter: drop-shadow(0 6px 14px rgba(56, 189, 248, 0.28)); }
-  .brand-text h1 { font-size: 18px; font-weight: 700; letter-spacing: 0.2px; display: flex; align-items: center; gap: 8px; }
-  .ver-badge {
-    font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
-    background: rgba(56, 189, 248, 0.14); color: var(--cyan); border: 1px solid rgba(56, 189, 248, 0.32);
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand-mark { width: 34px; height: 34px; flex-shrink: 0; }
+  .brand-title { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; display: flex; align-items: center; gap: 8px; }
+  .tag {
+    font-size: 11px; font-weight: 500; color: var(--text-2);
+    background: var(--panel-2); border: 1px solid var(--border);
+    padding: 1px 7px; border-radius: 6px;
   }
-  .brand-text p { font-size: 12px; color: var(--muted); margin-top: 2px; }
-  .header-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .brand-sub { font-size: 12px; color: var(--text-3); margin-top: 1px; }
 
-  /* Status Pills */
-  .pill {
+  .actions { display: flex; align-items: center; gap: 8px; }
+  .status-chip {
     display: inline-flex; align-items: center; gap: 7px;
-    padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
-    background: rgba(255, 255, 255, 0.04); border: 1px solid var(--border); color: var(--muted);
-    transition: all 0.2s;
+    height: 32px; padding: 0 12px; border-radius: 999px;
+    background: var(--panel); border: 1px solid var(--border);
+    font-size: 12px; font-weight: 500; color: var(--text-2);
   }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
-  .pill.ok { color: var(--emerald); border-color: rgba(52, 211, 153, 0.35); background: rgba(52, 211, 153, 0.09); }
-  .pill.ok .dot { background: var(--emerald); box-shadow: 0 0 10px var(--emerald); }
-  .pill.warn { color: var(--amber); border-color: rgba(251, 191, 36, 0.35); background: rgba(251, 191, 36, 0.09); }
-  .pill.warn .dot { background: var(--amber); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); }
+  .status-chip.ok { color: #e4e4e7; border-color: rgba(34, 197, 94, 0.28); }
+  .status-chip.ok .dot { background: var(--ok); box-shadow: 0 0 8px rgba(34, 197, 94, 0.7); }
+  .status-chip.warn .dot { background: var(--warn); }
 
-  /* Buttons */
   .btn {
-    border: 1px solid var(--border); background: var(--card-2); color: var(--text);
-    padding: 8px 15px; border-radius: 11px; font-size: 13px; font-weight: 600;
-    cursor: pointer; transition: all 0.16s ease; display: inline-flex; align-items: center; gap: 6px;
+    height: 32px; padding: 0 13px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+    font-size: 12px; font-weight: 500; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px; transition: all 0.14s ease;
   }
-  .btn:hover { border-color: rgba(255, 255, 255, 0.24); transform: translateY(-1px); }
-  .btn:active { transform: translateY(0); }
-  .btn.primary {
-    background: linear-gradient(135deg, #4f46e5, #0ea5e9);
-    border-color: transparent; box-shadow: 0 6px 18px rgba(79, 70, 229, 0.36);
-  }
-  .btn.primary:hover { filter: brightness(1.1); }
-  .btn.danger { background: rgba(251, 113, 133, 0.12); color: var(--rose); border-color: rgba(251, 113, 133, 0.28); }
-  .btn.danger:hover { background: rgba(251, 113, 133, 0.2); }
+  .btn:hover { background: var(--panel-hover); border-color: var(--border-strong); }
+  .btn.primary { background: #fafafa; color: #09090b; border-color: #fafafa; font-weight: 600; }
+  .btn.primary:hover { background: #e4e4e7; }
+  .btn.ghost { background: transparent; color: var(--text-2); }
+  .btn.ghost:hover { color: var(--text); background: var(--panel); }
 
-  /* Warning Banner */
+  /* Alert Banner */
   .banner {
-    display: none; align-items: center; justify-content: space-between; gap: 12px;
-    background: rgba(251, 191, 36, 0.11); border: 1px solid rgba(251, 191, 36, 0.42);
-    color: #fde68a; padding: 12px 16px; border-radius: 14px; font-size: 13px; font-weight: 600;
+    display: none; align-items: center; gap: 10px;
+    padding: 11px 14px; border-radius: 10px; font-size: 12px; font-weight: 500;
+    background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.3); color: #fcd34d;
   }
 
-  /* Visual Topology Stage */
+  /* Spatial Device Stage */
   .stage {
-    background: var(--card); backdrop-filter: blur(18px);
-    border: 1px solid var(--border); border-radius: var(--radius);
-    padding: 20px 22px; display: grid; grid-template-columns: 1fr 220px 1fr; gap: 18px; align-items: center;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 18px 20px; display: grid; grid-template-columns: 1fr 180px 1fr; gap: 16px; align-items: center;
   }
-  .device-card {
-    position: relative; overflow: hidden;
-    background: linear-gradient(160deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.01));
-    border: 1px solid var(--border); border-radius: 15px; padding: 16px 18px;
-    transition: all 0.22s ease;
+  .node {
+    background: var(--panel-2); border: 1px solid var(--border); border-radius: 11px;
+    padding: 14px 16px; transition: border-color 0.2s, background 0.2s;
   }
-  .device-card.active {
-    border-color: rgba(56, 189, 248, 0.6);
-    background: linear-gradient(160deg, rgba(56, 189, 248, 0.11), rgba(79, 70, 229, 0.05));
-    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25), 0 12px 28px rgba(14, 165, 233, 0.16);
-  }
-  .dev-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
-  .dev-title { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; }
-  .dev-icon {
-    width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center;
-    background: rgba(255, 255, 255, 0.07); font-size: 15px;
-  }
-  .dev-tag { font-size: 11px; padding: 3px 9px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); color: var(--muted); font-weight: 600; }
-  .dev-rows { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); }
-  .dev-row { display: flex; align-items: center; justify-content: space-between; }
-  .dev-val { color: var(--text); font-weight: 600; }
+  .node.active { border-color: rgba(255, 255, 255, 0.32); background: #1c1c21; }
+  .node-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .node-name { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
+  .node-pos { font-size: 11px; color: var(--text-3); }
+  .node-meta { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-3); margin-top: 5px; }
+  .node-meta span:last-child { color: var(--text-2); font-weight: 500; }
 
-  .bridge-mid { display: flex; flex-direction: column; align-items: center; gap: 9px; text-align: center; }
-  .flow-line {
-    width: 100%; height: 2px; border-radius: 99px;
-    background: linear-gradient(90deg, rgba(79,70,229,0.2), rgba(56,189,248,0.85), rgba(52,211,153,0.85), rgba(79,70,229,0.2));
+  .link-center { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .beam {
+    width: 100%; height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,0.35), transparent);
   }
-  .flow-badge {
-    font-size: 12px; font-weight: 700; padding: 7px 14px; border-radius: 999px;
-    background: rgba(56, 189, 248, 0.13); color: #bae6fd; border: 1px solid rgba(56, 189, 248, 0.38);
-    width: 100%; letter-spacing: 0.2px;
+  .flow-pill {
+    font-size: 11px; font-weight: 600; color: var(--text);
+    padding: 4px 11px; border-radius: 999px;
+    background: var(--panel-2); border: 1px solid var(--border-strong);
+    white-space: nowrap;
   }
-  .flow-sub { font-size: 11px; color: var(--muted); }
+  .audio-note { font-size: 11px; color: var(--text-3); }
 
-  /* Two-Column Workspace */
-  .grid { display: grid; grid-template-columns: 1.28fr 1fr; gap: 16px; }
-  .card {
-    background: var(--card); backdrop-filter: blur(18px);
-    border: 1px solid var(--border); border-radius: var(--radius);
-    padding: 18px 20px; display: flex; flex-direction: column; gap: 14px;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24);
+  /* Two-column Control Grid */
+  .grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; }
+  .section {
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 18px; display: flex; flex-direction: column; gap: 14px;
   }
-  .card-head { display: flex; align-items: center; justify-content: space-between; }
-  .card-title { font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .sec-head { display: flex; align-items: center; justify-content: space-between; }
+  .sec-title { font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 8px; color: var(--text); }
+  .sec-badge { font-size: 11px; color: var(--text-2); display: inline-flex; align-items: center; gap: 6px; }
 
   /* Presets */
-  .presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
-  .preset-btn {
-    text-align: left; padding: 11px 12px; border-radius: 12px;
-    border: 1px solid var(--border); background: rgba(255, 255, 255, 0.03); color: var(--text);
-    cursor: pointer; transition: all 0.16s ease;
+  .presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .preset {
+    text-align: left; padding: 10px 11px; border-radius: 10px;
+    background: var(--panel-2); border: 1px solid var(--border); color: var(--text);
+    cursor: pointer; transition: all 0.14s ease;
   }
-  .preset-btn:hover { border-color: rgba(255, 255, 255, 0.22); background: rgba(255, 255, 255, 0.055); }
-  .preset-btn.selected {
-    border-color: var(--cyan);
-    background: linear-gradient(145deg, rgba(79, 70, 229, 0.22), rgba(14, 165, 233, 0.16));
-    box-shadow: 0 6px 18px rgba(14, 165, 233, 0.16);
-  }
-  .preset-btn strong { display: block; font-size: 12px; margin-bottom: 4px; }
-  .preset-btn span { font-size: 11px; color: var(--muted); line-height: 1.4; display: block; }
+  .preset:hover { border-color: var(--border-strong); background: var(--panel-hover); }
+  .preset.selected { border-color: rgba(255, 255, 255, 0.45); background: #222228; }
+  .preset strong { display: block; font-size: 12px; font-weight: 600; margin-bottom: 3px; }
+  .preset span { display: block; font-size: 11px; color: var(--text-3); line-height: 1.35; }
 
   /* Segmented Control */
-  .field { display: flex; flex-direction: column; gap: 7px; }
-  .field-label { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 600; color: #cbd5e1; }
-  .field-label small { color: var(--muted); font-weight: 400; font-size: 11px; }
+  .group { display: flex; flex-direction: column; gap: 6px; }
+  .label { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-2); font-weight: 500; }
+  .label small { font-size: 11px; color: var(--text-3); font-weight: 400; }
   .seg {
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
-    background: rgba(7, 10, 16, 0.85); padding: 4px; border-radius: 11px; border: 1px solid var(--border);
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px;
+    background: var(--bg); padding: 3px; border-radius: 9px; border: 1px solid var(--border);
   }
   .seg button {
-    border: none; background: transparent; color: var(--muted); font-size: 12px; font-weight: 600;
-    padding: 8px 6px; border-radius: 8px; cursor: pointer; transition: all 0.16s;
+    border: none; background: transparent; color: var(--text-3);
+    font-size: 12px; font-weight: 500; padding: 6px 4px; border-radius: 6px;
+    cursor: pointer; transition: all 0.14s;
   }
-  .seg button:hover { color: var(--text); }
-  .seg button.active {
-    background: linear-gradient(135deg, #4f46e5, #0ea5e9); color: #fff;
-    box-shadow: 0 3px 10px rgba(79, 70, 229, 0.38);
-  }
+  .seg button:hover { color: var(--text-2); }
+  .seg button.active { background: #27272a; color: #fafafa; font-weight: 600; }
 
   /* Toggle Rows */
-  .toggle-row {
+  .row {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    padding: 11px 13px; border-radius: 12px; background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border);
+    padding: 10px 12px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--border);
   }
-  .toggle-info strong { display: block; font-size: 13px; }
-  .toggle-info span { font-size: 11px; color: var(--muted); margin-top: 2px; display: block; }
-  .switch { position: relative; width: 42px; height: 24px; flex-shrink: 0; }
+  .row-text strong { display: block; font-size: 12px; font-weight: 600; color: var(--text); }
+  .row-text span { display: block; font-size: 11px; color: var(--text-3); margin-top: 2px; }
+  .switch { position: relative; width: 38px; height: 22px; flex-shrink: 0; }
   .switch input { opacity: 0; width: 0; height: 0; }
   .slider {
-    position: absolute; inset: 0; border-radius: 999px; background: #263147; cursor: pointer; transition: 0.18s;
+    position: absolute; inset: 0; border-radius: 999px; background: #27272a; cursor: pointer; transition: 0.16s;
   }
   .slider:before {
-    content: ""; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px;
-    border-radius: 50%; background: #fff; transition: 0.18s; box-shadow: 0 2px 5px rgba(0,0,0,0.3);
+    content: ""; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px;
+    border-radius: 50%; background: #a1a1aa; transition: 0.16s;
   }
-  .switch input:checked + .slider { background: linear-gradient(135deg, #4f46e5, #0ea5e9); }
-  .switch input:checked + .slider:before { transform: translateX(18px); }
+  .switch input:checked + .slider { background: #fafafa; }
+  .switch input:checked + .slider:before { transform: translateX(16px); background: #09090b; }
 
   /* Select */
   select {
-    width: 100%; background: rgba(7, 10, 16, 0.9); color: var(--text);
-    border: 1px solid var(--border); border-radius: 11px; padding: 10px 12px;
-    font-size: 13px; outline: none; cursor: pointer; transition: border-color 0.15s;
+    width: 100%; height: 36px; background: var(--bg); color: var(--text);
+    border: 1px solid var(--border); border-radius: 9px; padding: 0 11px;
+    font-size: 12px; outline: none; cursor: pointer;
   }
-  select:hover, select:focus { border-color: var(--cyan); }
+  select:hover, select:focus { border-color: var(--border-strong); }
 
-  /* Footer & Toast */
+  /* Footer */
   .footer {
     display: flex; align-items: center; justify-content: space-between;
-    font-size: 12px; color: var(--muted); padding: 2px 6px;
+    font-size: 11px; color: var(--text-3); padding: 2px 2px 0;
   }
   kbd {
-    background: rgba(255, 255, 255, 0.06); border: 1px solid var(--border); border-radius: 6px;
-    padding: 2px 7px; font-size: 11px; color: #e2e8f0; font-family: ui-monospace, monospace;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 5px;
+    padding: 1px 6px; font-size: 11px; color: var(--text-2); font-family: ui-monospace, monospace;
   }
   .toast {
-    position: fixed; right: 24px; bottom: 22px; z-index: 99;
-    background: rgba(15, 23, 42, 0.95); border: 1px solid rgba(56, 189, 248, 0.45);
-    color: #e0f2fe; padding: 10px 16px; border-radius: 12px; font-size: 12px; font-weight: 600;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
-    opacity: 0; transform: translateY(10px); pointer-events: none; transition: all 0.2s ease;
+    position: fixed; right: 24px; bottom: 20px; z-index: 99;
+    background: #18181b; border: 1px solid var(--border-strong); color: var(--text);
+    padding: 8px 14px; border-radius: 9px; font-size: 12px; font-weight: 500;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+    opacity: 0; transform: translateY(8px); pointer-events: none; transition: all 0.18s;
   }
   .toast.show { opacity: 1; transform: translateY(0); }
 
-  @media (max-width: 880px) {
-    .stage, .grid { grid-template-columns: 1fr; }
-    .presets { grid-template-columns: 1fr; }
+  svg.ic { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+  @media (max-width: 840px) {
+    .stage, .grid, .presets { grid-template-columns: 1fr; }
   }
 </style>
 </head>
 <body>
-<div class="wrap">
+<div class="app">
   <!-- Header -->
-  <div class="header">
+  <div class="topbar">
     <div class="brand">
-      <svg class="logo-svg" viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg">
+      <svg class="brand-mark" viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg">
         <defs>
-          <linearGradient id="lg" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stop-color="#1e3a8a"/>
-            <stop offset="48%" stop-color="#4f46e5"/>
-            <stop offset="100%" stop-color="#0ea5e9"/>
+          <linearGradient id="ob" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#27272a"/>
+            <stop offset="1" stop-color="#09090b"/>
           </linearGradient>
         </defs>
-        <rect x="12" y="12" width="232" height="232" rx="56" fill="url(#lg)"/>
-        <rect x="38" y="64" width="76" height="128" rx="18" fill="#0b1120" fill-opacity="0.28" stroke="#fff" stroke-opacity="0.24" stroke-width="3"/>
-        <rect x="142" y="64" width="76" height="128" rx="18" fill="#0b1120" fill-opacity="0.28" stroke="#fff" stroke-opacity="0.24" stroke-width="3"/>
-        <path d="M68 104 H172 M150 84 L176 104 L150 124" fill="none" stroke="#a5f3fc" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="M188 152 H84 M106 132 L80 152 L106 172" fill="none" stroke="#6ee7b7" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="10" y="10" width="236" height="236" rx="58" fill="url(#ob)" stroke="rgba(255,255,255,0.16)" stroke-width="5"/>
+        <rect x="46" y="86" width="100" height="84" rx="42" fill="none" stroke="#fafafa" stroke-width="18"/>
+        <rect x="110" y="86" width="100" height="84" rx="42" fill="none" stroke="#a1a1aa" stroke-width="18"/>
       </svg>
-      <div class="brand-text">
-        <h1>Together <span class="ver-badge">v4.1</span></h1>
-        <p>对称 P2P 双向跨屏键鼠 · 交叉外设路由 · 48kHz 无损音频桥</p>
+      <div>
+        <div class="brand-title">Together <span class="tag">v4.2</span></div>
+        <div class="brand-sub">Win ↔ Mac 跨屏键鼠 · 交叉外设共存 · 48kHz 无损音频</div>
       </div>
     </div>
-    <div class="header-right">
-      <div id="linkPill" class="pill"><span class="dot"></span><span id="linkText">检测通道中...</span></div>
-      <button class="btn primary" onclick="startService()">▶ 一键启动双端</button>
-      <button class="btn danger" onclick="stopService()">■ 停止</button>
+    <div class="actions">
+      <div id="linkPill" class="status-chip"><span class="dot"></span><span id="linkText">检测通道中</span></div>
+      <button class="btn ghost" onclick="probeLink()" title="刷新测速">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+      </button>
+      <button class="btn primary" onclick="startService()">启动双端</button>
+      <button class="btn" onclick="stopService()">停止</button>
     </div>
   </div>
 
-  <!-- Mac Accessibility Warning Banner -->
+  <!-- Accessibility Warning -->
   <div id="axBanner" class="banner">
-    <span>⚠️ Mac 尚未授予辅助功能权限：请在 Mac「系统设置 → 隐私与安全性 → 辅助功能」中打开 <strong>MacInputBridge</strong> 开关（打开后 2 秒内自动生效，无需重启）。</span>
+    <svg class="ic" viewBox="0 0 24 24"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>
+    <span>Mac 尚未授予辅助功能权限：请在 Mac「系统设置 → 隐私与安全性 → 辅助功能」勾选 <strong>MacInputBridge</strong>（2 秒内自动生效）。</span>
   </div>
 
-  <!-- Dual-Screen Topology -->
+  <!-- Spatial Stage -->
   <div class="stage">
-    <div id="macCard" class="device-card">
-      <div class="dev-head">
-        <div class="dev-title"><span class="dev-icon">💻</span> MacBook Air</div>
-        <span class="dev-tag">左侧屏幕</span>
+    <div id="macCard" class="node">
+      <div class="node-top">
+        <div class="node-name">
+          <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>
+          MacBook Air
+        </div>
+        <span class="node-pos">左侧</span>
       </div>
-      <div class="dev-rows">
-        <div class="dev-row"><span>触控板 / 鼠标</span><span class="dev-val">右边缘滑入 Win</span></div>
-        <div class="dev-row"><span>Mac 键盘去向</span><span id="macKbSummary" class="dev-val">跟随光标</span></div>
-      </div>
+      <div class="node-meta"><span>触控板 / 鼠标</span><span>右边缘滑入 Win</span></div>
+      <div class="node-meta"><span>Mac 键盘目标</span><span id="macKbSummary">跟随活跃屏幕</span></div>
     </div>
 
-    <div class="bridge-mid">
-      <div id="flowBadge" class="flow-badge">⇄ 双向待命</div>
-      <div class="flow-line"></div>
-      <div id="audioBadge" class="flow-sub">🔊 音频桥检测中...</div>
-      <button class="btn" style="padding:5px 11px;font-size:11px" onclick="probeLink()">↻ 刷新链路测速</button>
+    <div class="link-center">
+      <div id="flowBadge" class="flow-pill">等待连接</div>
+      <div class="beam"></div>
+      <div id="audioBadge" class="audio-note">音频桥未连接</div>
     </div>
 
-    <div id="winCard" class="device-card">
-      <div class="dev-head">
-        <div class="dev-title"><span class="dev-icon">🖥️</span> Windows 主机</div>
-        <span class="dev-tag">右侧屏幕</span>
+    <div id="winCard" class="node">
+      <div class="node-top">
+        <div class="node-name">
+          <svg class="ic" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>
+          Windows 主机
+        </div>
+        <span class="node-pos">右侧</span>
       </div>
-      <div class="dev-rows">
-        <div class="dev-row"><span>物理鼠标</span><span class="dev-val">左边缘滑入 Mac</span></div>
-        <div class="dev-row"><span>Win 键盘去向</span><span id="winKbSummary" class="dev-val">跟随光标</span></div>
-      </div>
+      <div class="node-meta"><span>物理鼠标</span><span>左边缘滑入 Mac</span></div>
+      <div class="node-meta"><span>Win 键盘目标</span><span id="winKbSummary">跟随活跃屏幕</span></div>
     </div>
   </div>
 
-  <!-- Main 2-Column Workspace -->
+  <!-- Main Workspace -->
   <div class="grid">
-    <!-- Input Matrix -->
-    <div class="card">
-      <div class="card-head">
-        <div class="card-title">⌨️ 交叉键鼠路由中心</div>
-        <span id="inputStatusPill" class="pill"><span class="dot"></span>未连接</span>
+    <!-- Input -->
+    <div class="section">
+      <div class="sec-head">
+        <div class="sec-title">
+          <svg class="ic" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></svg>
+          跨屏键鼠与交叉输入
+        </div>
+        <span id="inputStatusPill" class="sec-badge"><span class="dot"></span>未连接</span>
       </div>
 
       <div class="presets">
-        <button id="presetStd" class="preset-btn" onclick="applyPreset('standard')">
-          <strong>⇄ 双向自由 + 共存</strong>
-          <span>Win 鼠控 Mac 时，Mac 键盘直接打字不踢鼠标</span>
+        <button id="presetStd" class="preset" onclick="applyPreset('standard')">
+          <strong>自动跟随共存</strong>
+          <span>哪块屏活跃，两台键盘都直接输入到哪块屏</span>
         </button>
-        <button id="presetMacKbWinMouse" class="preset-btn" onclick="applyPreset('mac_kb_to_win')">
-          <strong>💻 Mac 键 + 🖱️ Win 鼠</strong>
-          <span>Mac 键盘固定打字到 Win，Win 鼠标自由操控</span>
+        <button id="presetMacKbWinMouse" class="preset" onclick="applyPreset('mac_kb_to_win')">
+          <strong>Mac 键 + Win 鼠</strong>
+          <span>Mac 键盘锁定输入到 Win</span>
         </button>
-        <button id="presetWinKbMacPad" class="preset-btn" onclick="applyPreset('win_kb_to_mac')">
-          <strong>⌨️ Win 键 + 👆 触控板</strong>
-          <span>Win 键盘固定打字到 Mac，Mac 触控板自由操控</span>
+        <button id="presetWinKbMacPad" class="preset" onclick="applyPreset('win_kb_to_mac')">
+          <strong>Win 键 + 触控板</strong>
+          <span>Win 键盘锁定输入到 Mac</span>
         </button>
       </div>
 
-      <div class="toggle-row">
-        <div class="toggle-info">
-          <strong>交叉外设共存模式（敲键盘不踢走对方鼠标）</strong>
-          <span>开启后仅摸物理鼠标/触控板才收回光标，支持双机键鼠自由混搭</span>
+      <div class="row">
+        <div class="row-text">
+          <strong>交叉外设共存模式</strong>
+          <span>敲键盘不踢走对方鼠标，双机键盘自动跟随活跃屏幕</span>
         </div>
         <label class="switch">
-          <input type="checkbox" id="chkCrossDevice" checked onchange="setInputCfg({cross_device: this.checked ? 1 : 0}, '已更新交叉共存模式')">
+          <input type="checkbox" id="chkCrossDevice" checked onchange="setInputCfg({cross_device: this.checked ? 1 : 0}, '已更新共存模式')">
           <span class="slider"></span>
         </label>
       </div>
 
-      <div class="field">
-        <div class="field-label"><span>Mac 物理键盘目标</span><small>支持固定发往 Windows</small></div>
+      <div class="group">
+        <div class="label"><span>Mac 键盘路由</span><small>默认跟随活跃屏幕</small></div>
         <div class="seg" id="segMacKb">
-          <button data-v="0" onclick="setInputCfg({mac_kb: 0}, 'Mac 键盘：跟随光标')">跟随光标</button>
+          <button data-v="0" onclick="setInputCfg({mac_kb: 0}, 'Mac 键盘：跟随活跃屏幕')">跟随活跃屏幕</button>
           <button data-v="1" onclick="setInputCfg({mac_kb: 1}, 'Mac 键盘：仅控 Mac')">仅控 Mac</button>
           <button data-v="2" onclick="setInputCfg({mac_kb: 2}, 'Mac 键盘：固定发往 Win')">固定发往 Win</button>
         </div>
       </div>
 
-      <div class="field">
-        <div class="field-label"><span>Windows 物理键盘目标</span><small>支持固定发往 Mac</small></div>
+      <div class="group">
+        <div class="label"><span>Windows 键盘路由</span><small>默认跟随活跃屏幕</small></div>
         <div class="seg" id="segWinKb">
-          <button data-v="0" onclick="setInputCfg({win_kb: 0}, 'Win 键盘：跟随光标')">跟随光标</button>
+          <button data-v="0" onclick="setInputCfg({win_kb: 0}, 'Win 键盘：跟随活跃屏幕')">跟随活跃屏幕</button>
           <button data-v="1" onclick="setInputCfg({win_kb: 1}, 'Win 键盘：仅控 Win')">仅控 Win</button>
           <button data-v="2" onclick="setInputCfg({win_kb: 2}, 'Win 键盘：固定发往 Mac')">固定发往 Mac</button>
         </div>
       </div>
 
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-        <div class="toggle-row">
-          <div class="toggle-info"><strong>互换 Ctrl ↔ Cmd</strong><span>跨系统快捷键更顺手</span></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <div class="row">
+          <div class="row-text"><strong>互换 Ctrl / Cmd</strong><span>统一复制粘贴键位</span></div>
           <label class="switch">
-            <input type="checkbox" id="chkSwapMods" onchange="setInputCfg({swap_mods: this.checked ? 1 : 0}, '已切换 Ctrl/Cmd 映射')">
+            <input type="checkbox" id="chkSwapMods" onchange="setInputCfg({swap_mods: this.checked ? 1 : 0}, '已切换 Ctrl / Cmd')">
             <span class="slider"></span>
           </label>
         </div>
-        <div class="toggle-row">
-          <div class="toggle-info"><strong>反转自然滚动</strong><span>调整跨屏滚轮方向</span></div>
+        <div class="row">
+          <div class="row-text"><strong>自然滚动方向</strong><span>反转跨屏滚轮方向</span></div>
           <label class="switch">
-            <input type="checkbox" id="chkNatScroll" onchange="setInputCfg({natural_scroll: this.checked ? 1 : 0}, '已切换滚轮方向')">
+            <input type="checkbox" id="chkNatScroll" onchange="setInputCfg({natural_scroll: this.checked ? 1 : 0}, '已切换滚动方向')">
             <span class="slider"></span>
           </label>
         </div>
       </div>
     </div>
 
-    <!-- Audio Router -->
-    <div class="card">
-      <div class="card-head">
-        <div class="card-title">🔊 无损音频路由中心</div>
-        <span id="audioStatusPill" class="pill"><span class="dot"></span>未连接</span>
+    <!-- Audio -->
+    <div class="section">
+      <div class="sec-head">
+        <div class="sec-title">
+          <svg class="ic" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          无损音频路由
+        </div>
+        <span id="audioStatusPill" class="sec-badge"><span class="dot"></span>未连接</span>
       </div>
 
-      <div class="field">
-        <div class="field-label"><span>Mac 系统声音播放位置</span><small>48kHz 立体声无损 PCM</small></div>
+      <div class="group">
+        <div class="label"><span>播放位置</span><small>48kHz Stereo PCM</small></div>
         <div class="seg" id="segAudioMode">
-          <button data-v="both" onclick="setAudioCfg({mode: 'both'}, '音频：Mac + Win 同时播放')">双端同时</button>
-          <button data-v="win" onclick="setAudioCfg({mode: 'win'}, '音频：仅 Win 播放')">仅 Win 播放</button>
-          <button data-v="mac" onclick="setAudioCfg({mode: 'mac'}, '音频：仅 Mac 本地')">仅 Mac 本地</button>
+          <button data-v="both" onclick="setAudioCfg({mode: 'both'}, '音频：双端同时播放')">双端同时</button>
+          <button data-v="win" onclick="setAudioCfg({mode: 'win'}, '音频：仅 Win 播放')">仅 Win</button>
+          <button data-v="mac" onclick="setAudioCfg({mode: 'mac'}, '音频：仅 Mac 本地')">仅 Mac</button>
         </div>
       </div>
 
-      <div class="field">
-        <div class="field-label"><span>Windows 接收播放设备</span><small>点击即热切</small></div>
+      <div class="group">
+        <div class="label"><span>Windows 播放设备</span><small>即时热切</small></div>
         <select id="selWinAudio" onchange="setAudioCfg({win_dev: this.value}, '已切换 Windows 播放设备')">
           <option value="-1">Windows 系统默认设备</option>
         </select>
       </div>
 
-      <div class="field">
-        <div class="field-label"><span>Mac 系统输出设备</span><small>远程切换蓝牙/扬声器</small></div>
+      <div class="group">
+        <div class="label"><span>Mac 输出设备</span><small>远程切换</small></div>
         <select id="selMacAudio" onchange="setAudioCfg({mac_dev: this.value}, '已切换 Mac 输出设备')">
-          <option value="">等待 Mac 连接同步设备...</option>
+          <option value="">等待 Mac 连接...</option>
         </select>
       </div>
 
-      <div class="toggle-row" style="margin-top:auto">
-        <div class="toggle-info">
-          <strong>暂停全部跨屏键鼠</strong>
-          <span>临时锁在各自本机，音频转发不受影响</span>
+      <div class="row" style="margin-top:auto">
+        <div class="row-text">
+          <strong>暂停跨屏键鼠</strong>
+          <span>仅暂停跨屏输入，音频转发保持运行</span>
         </div>
         <label class="switch">
           <input type="checkbox" id="chkPaused" onchange="setInputCfg({paused: this.checked ? 1 : 0}, this.checked ? '已暂停跨屏键鼠' : '已恢复跨屏键鼠')">
@@ -411,7 +388,7 @@
   </div>
 
   <div class="footer">
-    <div id="actionMsg">状态：就绪</div>
+    <div id="actionMsg">就绪</div>
     <div>紧急收回控制权：Win <kbd>Ctrl+Alt+Esc</kbd> · Mac <kbd>Ctrl+Option+Esc</kbd></div>
   </div>
 </div>
@@ -429,7 +406,7 @@ function showToast(msg) {
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2000);
 }
 
 function setSegActive(id, val) {
@@ -440,14 +417,10 @@ function setSegActive(id, val) {
   }
 }
 
-async function apiPost(path, body, toastMsg) {
+async function apiPost(path, body, msg) {
   try {
-    await fetch(path, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body || {})
-    });
-    if (toastMsg) showToast(toastMsg);
+    await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+    if (msg) showToast(msg);
     setTimeout(refreshStatus, 140);
   } catch (e) {}
 }
@@ -456,16 +429,12 @@ function setInputCfg(obj, msg) { apiPost('/api/input/config', obj, msg); }
 function setAudioCfg(obj, msg) { apiPost('/api/audio/config', obj, msg); }
 function startService() { apiPost('/api/service/start', { mac_edge: 'left' }, '正在启动双端服务...'); }
 function stopService() { apiPost('/api/service/stop', {}, '正在停止双端服务...'); }
-function probeLink() { apiPost('/api/link/probe', {}, '正在测速互联通道...'); }
+function probeLink() { apiPost('/api/link/probe', {}, '正在刷新链路测速...'); }
 
 function applyPreset(name) {
-  if (name === 'standard') {
-    setInputCfg({ cross_device: 1, win_kb: 0, mac_kb: 0, paused: 0 }, '已切换：双向自由 + 交叉共存');
-  } else if (name === 'mac_kb_to_win') {
-    setInputCfg({ cross_device: 1, win_kb: 0, mac_kb: 2, paused: 0 }, '已切换：Mac 键盘固定发往 Windows');
-  } else if (name === 'win_kb_to_mac') {
-    setInputCfg({ cross_device: 1, win_kb: 2, mac_kb: 0, paused: 0 }, '已切换：Win 键盘固定发往 Mac');
-  }
+  if (name === 'standard') setInputCfg({ cross_device: 1, win_kb: 0, mac_kb: 0, paused: 0 }, '已切换：自动跟随共存');
+  else if (name === 'mac_kb_to_win') setInputCfg({ cross_device: 1, win_kb: 0, mac_kb: 2, paused: 0 }, '已切换：Mac 键盘锁定输入到 Win');
+  else if (name === 'win_kb_to_mac') setInputCfg({ cross_device: 1, win_kb: 2, mac_kb: 0, paused: 0 }, '已切换：Win 键盘锁定输入到 Mac');
 }
 
 async function refreshStatus() {
@@ -475,17 +444,17 @@ async function refreshStatus() {
 
     const lp = document.getElementById('linkPill');
     const lt = document.getElementById('linkText');
-    lp.className = 'pill';
+    lp.className = 'status-chip';
     if (d.link.target === 'mac-eth') {
       lp.classList.add('ok');
       const rttTxt = d.link.rtt_ms === 0 ? '<1ms' : (d.link.rtt_ms > 0 ? d.link.rtt_ms + 'ms' : 'OK');
-      lt.textContent = `千兆网线直连 · ${rttTxt}`;
+      lt.textContent = `千兆直连 · ${rttTxt}`;
     } else if (d.link.target === 'mac') {
       lp.classList.add('warn');
       const rttTxt = d.link.rtt_ms === 0 ? '<1ms' : (d.link.rtt_ms > 0 ? d.link.rtt_ms + 'ms' : 'OK');
-      lt.textContent = `Wi-Fi 互联 · ${rttTxt}`;
+      lt.textContent = `Wi-Fi · ${rttTxt}`;
     } else if (d.link.target === 'checking') {
-      lt.textContent = '检测通道中...';
+      lt.textContent = '检测通道中';
     } else {
       lt.textContent = 'Mac 未在线';
     }
@@ -494,27 +463,18 @@ async function refreshStatus() {
     document.getElementById('axBanner').style.display = (inp.connected && inp.mac_ax_trusted === false) ? 'flex' : 'none';
 
     const inpPill = document.getElementById('inputStatusPill');
-    inpPill.className = 'pill ' + (inp.connected ? 'ok' : (d.input_running ? 'warn' : ''));
-    inpPill.innerHTML = `<span class="dot"></span>${inp.connected ? '双向已连接' : (d.input_running ? '等待 Mac 连接' : '未启动')}`;
+    inpPill.innerHTML = `<span class="dot" style="background:${inp.connected ? 'var(--ok)' : (d.input_running ? 'var(--warn)' : 'var(--text-3)')}"></span>${inp.connected ? '已连接' : (d.input_running ? '等待 Mac' : '未启动')}`;
 
     const flow = document.getElementById('flowBadge');
     const macCard = document.getElementById('macCard');
     const winCard = document.getElementById('winCard');
     macCard.classList.remove('active');
     winCard.classList.remove('active');
-    if (!inp.connected) {
-      flow.textContent = '⏸️ 等待双端连接';
-    } else if (inp.paused) {
-      flow.textContent = '⏸️ 已暂停跨屏';
-    } else if (inp.pointer === 'win_to_mac') {
-      flow.textContent = '⬅️ Win 鼠标正在控制 Mac';
-      macCard.classList.add('active');
-    } else if (inp.pointer === 'mac_to_win') {
-      flow.textContent = '➡️ Mac 触控板正在控制 Win';
-      winCard.classList.add('active');
-    } else {
-      flow.textContent = '⇄ 双向实时就绪';
-    }
+    if (!inp.connected) flow.textContent = '等待连接';
+    else if (inp.paused) flow.textContent = '已暂停';
+    else if (inp.pointer === 'win_to_mac') { flow.textContent = 'Win → Mac'; macCard.classList.add('active'); }
+    else if (inp.pointer === 'mac_to_win') { flow.textContent = 'Mac → Win'; winCard.classList.add('active'); }
+    else flow.textContent = '双向就绪';
 
     document.getElementById('chkCrossDevice').checked = !!inp.cross_device;
     document.getElementById('chkSwapMods').checked = !!inp.swap_mods;
@@ -523,8 +483,8 @@ async function refreshStatus() {
 
     setSegActive('segWinKb', inp.win_kb ?? 0);
     setSegActive('segMacKb', inp.mac_kb ?? 0);
-    document.getElementById('winKbSummary').textContent = inp.win_kb === 2 ? '固定发往 Mac' : (inp.win_kb === 1 ? '仅控 Win' : '跟随光标');
-    document.getElementById('macKbSummary').textContent = inp.mac_kb === 2 ? '固定发往 Win' : (inp.mac_kb === 1 ? '仅控 Mac' : '跟随光标');
+    document.getElementById('winKbSummary').textContent = inp.win_kb === 2 ? '固定发往 Mac' : (inp.win_kb === 1 ? '仅控 Win' : '跟随活跃屏幕');
+    document.getElementById('macKbSummary').textContent = inp.mac_kb === 2 ? '固定发往 Win' : (inp.mac_kb === 1 ? '仅控 Mac' : '跟随活跃屏幕');
 
     document.getElementById('presetStd').classList.toggle('selected', !!inp.cross_device && inp.win_kb === 0 && inp.mac_kb === 0);
     document.getElementById('presetMacKbWinMouse').classList.toggle('selected', inp.mac_kb === 2 && inp.win_kb === 0);
@@ -532,10 +492,9 @@ async function refreshStatus() {
 
     const aud = d.audio || {};
     const audPill = document.getElementById('audioStatusPill');
-    audPill.className = 'pill ' + (aud.connected ? 'ok' : (d.audio_running ? 'warn' : ''));
-    audPill.innerHTML = `<span class="dot"></span>${aud.connected ? '48kHz 已连接' : (d.audio_running ? '等待 Mac 音频' : '未启动')}`;
-    const modeNames = { both: '双端同时播放', win: '仅 Win 播放', mac: '仅 Mac 本地' };
-    document.getElementById('audioBadge').textContent = aud.connected ? `🔊 音频：${modeNames[aud.mode] || aud.mode}` : '🔊 音频桥未连接';
+    audPill.innerHTML = `<span class="dot" style="background:${aud.connected ? 'var(--ok)' : (d.audio_running ? 'var(--warn)' : 'var(--text-3)')}"></span>${aud.connected ? '48kHz 已连接' : (d.audio_running ? '等待 Mac' : '未启动')}`;
+    const modeNames = { both: '双端同时', win: '仅 Win', mac: '仅 Mac' };
+    document.getElementById('audioBadge').textContent = aud.connected ? `音频 · ${modeNames[aud.mode] || aud.mode}` : '音频未连接';
     setSegActive('segAudioMode', aud.mode || 'both');
 
     const winDevs = aud.win_devs || [];
@@ -545,9 +504,7 @@ async function refreshStatus() {
       lastWinDevsSig = winSig;
       selWin.innerHTML = winDevs.map(x => `<option value="${x.id}">${x.name}</option>`).join('');
     }
-    if (aud.win_sel !== undefined && document.activeElement !== selWin) {
-      selWin.value = String(aud.win_sel);
-    }
+    if (aud.win_sel !== undefined && document.activeElement !== selWin) selWin.value = String(aud.win_sel);
 
     const macDevs = aud.mac_devs || [];
     const macSig = JSON.stringify(macDevs);
@@ -557,13 +514,9 @@ async function refreshStatus() {
       selMac.innerHTML = macDevs.map(x => `<option value="${x.id}">${x.name}${x.is_default ? ' (默认)' : ''}</option>`).join('');
     }
     const defMac = macDevs.find(x => x.is_default);
-    if (defMac && document.activeElement !== selMac) {
-      selMac.value = String(defMac.id);
-    }
+    if (defMac && document.activeElement !== selMac) selMac.value = String(defMac.id);
 
-    if (d.last_action) {
-      document.getElementById('actionMsg').textContent = '状态：' + d.last_action;
-    }
+    if (d.last_action) document.getElementById('actionMsg').textContent = d.last_action;
   } catch (e) {}
 }
 

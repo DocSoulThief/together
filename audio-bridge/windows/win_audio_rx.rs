@@ -665,8 +665,11 @@ fn run_hub_api_server(addr: String, state: Arc<Mutex<BridgeState>>) {
 }
 
 fn main() {
-    let audio_addr = std::env::args().nth(1).unwrap_or_else(|| "127.0.0.1:24801".to_string());
-    let ctrl_addr = std::env::args().nth(2).unwrap_or_else(|| "127.0.0.1:24802".to_string());
+    let args: Vec<String> = std::env::args().collect();
+    let no_tray = args.iter().any(|a| a == "--no-tray");
+    let pos_args: Vec<&String> = args.iter().skip(1).filter(|a| !a.starts_with("--")).collect();
+    let audio_addr = pos_args.first().map(|s| (*s).clone()).unwrap_or_else(|| "127.0.0.1:24801".to_string());
+    let ctrl_addr = pos_args.get(1).map(|s| (*s).clone()).unwrap_or_else(|| "127.0.0.1:24802".to_string());
 
     let state = Arc::new(Mutex::new(BridgeState {
         route_mode: "both".to_string(),
@@ -715,23 +718,31 @@ fn main() {
             ptr::null_mut(),
         );
 
-        let mut nid: NotifyIconDataW = std::mem::zeroed();
-        nid.cb_size = std::mem::size_of::<NotifyIconDataW>() as u32;
-        nid.h_wnd = hwnd;
-        nid.u_id = 1;
-        nid.u_flags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
-        nid.u_callback_message = WM_TRAY;
-        nid.h_icon = LoadIconW(ptr::null_mut(), IDI_APPLICATION as *const u16);
-        let tip = to_wide("Together AudioBridge (点击切换 Win/Mac 音频设备)");
-        let copy_len = tip.len().min(nid.sz_tip.len());
-        nid.sz_tip[..copy_len].copy_from_slice(&tip[..copy_len]);
-        Shell_NotifyIconW(NIM_ADD, &nid);
+        if !no_tray {
+            let mut nid: NotifyIconDataW = std::mem::zeroed();
+            nid.cb_size = std::mem::size_of::<NotifyIconDataW>() as u32;
+            nid.h_wnd = hwnd;
+            nid.u_id = 1;
+            nid.u_flags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+            nid.u_callback_message = WM_TRAY;
+            nid.h_icon = LoadIconW(ptr::null_mut(), IDI_APPLICATION as *const u16);
+            let tip = to_wide("Together AudioBridge");
+            let copy_len = tip.len().min(nid.sz_tip.len());
+            nid.sz_tip[..copy_len].copy_from_slice(&tip[..copy_len]);
+            Shell_NotifyIconW(NIM_ADD, &nid);
+        }
 
         let mut msg: Msg = std::mem::zeroed();
         while GetMessageW(&mut msg, ptr::null_mut(), 0, 0) > 0 {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        Shell_NotifyIconW(NIM_DELETE, &nid);
+        if !no_tray {
+            let mut nid: NotifyIconDataW = std::mem::zeroed();
+            nid.cb_size = std::mem::size_of::<NotifyIconDataW>() as u32;
+            nid.h_wnd = hwnd;
+            nid.u_id = 1;
+            Shell_NotifyIconW(NIM_DELETE, &nid);
+        }
     }
 }

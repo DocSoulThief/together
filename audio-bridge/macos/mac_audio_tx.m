@@ -601,10 +601,13 @@ static void* ctrl_worker_thread(void* arg) {
 @property (strong) NSMenu* menu;
 @end
 
+static BOOL g_no_menubar = NO;
+
 @implementation AudioBridgeMenuDelegate
 
 - (void)applicationDidFinishLaunching:(NSNotification*)notification {
     (void)notification;
+    if (g_no_menubar) return;
     self.statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
     if (@available(macOS 11.0, *)) {
         NSImage* img = [NSImage imageWithSystemSymbolName:@"speaker.wave.2.fill" accessibilityDescription:@"Together AudioBridge"];
@@ -759,6 +762,7 @@ int main(int argc, char** argv) {
             if (strcmp(argv[i], "--mute-local") == 0) initMode = ROUTE_WIN;
             else if (strcmp(argv[i], "--keep-local") == 0 || strcmp(argv[i], "--unmute-local") == 0) initMode = ROUTE_BOTH;
             else if (strcmp(argv[i], "--mac-only") == 0) initMode = ROUTE_MAC;
+            else if (strcmp(argv[i], "--no-menubar") == 0) g_no_menubar = YES;
             else if (argv[i][0] != '-') {
                 if (posArg == 0) strncpy(g_target_host, argv[i], sizeof(g_target_host) - 1);
                 else if (posArg == 1) g_audio_port = atoi(argv[i]);
