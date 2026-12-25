@@ -1,114 +1,89 @@
-# Together: One-click Windows <-> Mac Cross-Screen KB/Mouse (Deskflow) + Lossless Audio Bridge
-# Features:
-#   - Auto-selects <1ms direct Gigabit Ethernet SSH alias (default: mac-eth), with Wi-Fi fallback (default: mac)
-#   - Automatically refreshes 169.254.x.x link-local IP & BindAddress (immune to TUN/VPN routing conflicts)
-#   - Uses TWO independent SSH reverse tunnels: 24800 (IPQoS=lowdelay for mouse/KB) + 24801 (48kHz stereo PCM audio)
-#   - Keeps Mac local audio (Bluetooth headphones / speakers) UNMUTED by default; pass -MuteMacLocal to mute Mac while connected
+﻿# Together v3.0 — One-click Launcher (Windows)
+# Launches:
+#   1. Dedicated low-latency SSH reverse tunnel for Symmetric P2P InputBridge (24803)
+#   2. Separate SSH reverse tunnel for Lossless 48kHz AudioBridge v2.0 (24801 + 24802)
+#   3. Windows win-input-peer.exe (P2P KB/Mouse) + win-audio-rx.exe (AudioBridge Tray)
+#   4. macOS MacInputBridge.app (P2P KB/Mouse Menu Bar) + MacAudioBridge.app (AudioBridge Menu Bar)
 param(
-    [string]$EthSshHost = "mac-eth",
-    [string]$WifiSshHost = "mac",
-    [string]$EthernetAdapterName = "Ethernet",
-    [string]$DeskflowExe = "$PSScriptRoot\..\dist\deskflow\deskflow.exe",
+    [string]$SshEthHost = "mac-eth",
+    [string]$SshFallbackHost = "mac",
+    [string]$EthernetAlias = "Ethernet",
+    [string]$InputPeerExe = "$PSScriptRoot\..\input-bridge\windows\win-input-peer.exe",
     [string]$AudioRxExe = "$PSScriptRoot\..\audio-bridge\windows\win-audio-rx.exe",
-    [int]$DeskflowPort = 24800,
-    [int]$AudioPort = 24801,
-    [int]$AudioCtrlPort = 24802,
+    [ValidateSet("left", "right")]
+    [string]$MacEdge = "left",
     [switch]$MuteMacLocal,
-    [switch]$NoAudio,
-    [switch]$NoElevate
+    [switch]$SwapCmdCtrl,
+    [switch]$NoAudio
 )
-
 $ErrorActionPreference = "Continue"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
-Write-Host "=== Together: Starting Win <-> Mac Keyboard/Mouse + Audio Bridge ===" -ForegroundColor Cyan
+Write-Host "=== Starting Together v3.0 (Symmetric P2P InputBridge + AudioBridge) ===" -ForegroundColor Cyan
 
-# 1. Auto-sync Windows Ethernet BindAddress (if Ethernet adapter is up)
+# 1. Auto-detect best SSH link (prefer 1Gbps direct Ethernet; auto-refresh link-local IP; fallback to Wi-Fi)
+$winEthIp = (Get-NetIPAddress -InterfaceAlias $EthernetAlias -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty IPAddress)
 $sshCfgPath = "$env:USERPROFILE\.ssh\config"
-$winEthIp = (Get-NetIPAddress -InterfaceAlias $EthernetAdapterName -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-    Select-Object -First 1 -ExpandProperty IPAddress)
-if (-not $winEthIp) {
-    $winEthIp = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-        Where-Object { $_.IPAddress -like "169.254.*" -and $_.InterfaceAlias -notlike "*Bluetooth*" -and $_.InterfaceAlias -notlike "*Local Area Connection*" } |
-        Select-Object -First 1 -ExpandProperty IPAddress)
-}
 if ($winEthIp -and (Test-Path $sshCfgPath)) {
     $cfg0 = [System.IO.File]::ReadAllText($sshCfgPath, [System.Text.Encoding]::UTF8)
-    $escHost = [regex]::Escape($EthSshHost)
-    if ($cfg0 -match "Host\s+$escHost[\r\n]+[\s\S]*?BindAddress\s+[^\r\n]+") {
-        $cfg0 = $cfg0 -replace "(Host\s+$escHost[\r\n]+\s+HostName\s+[^\r\n]+[\r\n]+\s+BindAddress\s+)[^\r\n]+", "`${1}$winEthIp"
+    if ($cfg0 -match "Host\s+$([regex]::Escape($SshEthHost))[\r\n]+\s+HostName\s+[^\r\n]+[\r\n]+\s+BindAddress\s+") {
+        $cfg0 = $cfg0 -replace "(Host\s+$([regex]::Escape($SshEthHost))[\r\n]+\s+HostName\s+[^\r\n]+[\r\n]+\s+BindAddress\s+)[^\r\n]+", "`${1}$winEthIp"
         [System.IO.File]::WriteAllText($sshCfgPath, $cfg0, (New-Object System.Text.UTF8Encoding $false))
     }
 }
 
-# 2. Detect best SSH transport (prefer direct Ethernet; refresh link-local IP via Wi-Fi if changed; fallback to Wi-Fi)
-$sshTarget = $EthSshHost
-$null = ssh -o BatchMode=yes -o ConnectTimeout=2 $EthSshHost "exit" 2>$null
+$sshTarget = $SshEthHost
+$null = ssh -o BatchMode=yes -o ConnectTimeout=2 $SshEthHost "exit" 2>$null
 if ($LASTEXITCODE -ne 0) {
-    Write-Host "Probing Mac link-local Ethernet IP via $WifiSshHost..." -ForegroundColor Yellow
-    $ifOut = (ssh -o BatchMode=yes -o ConnectTimeout=4 $WifiSshHost "ifconfig" 2>$null) -join "`n"
-    $macEthIp = if ($ifOut -match "inet\s+(169\.254\.\d+\.\d+)") { $Matches[1] } else { "" }
-    if ($macEthIp -match "^169\.254\.\d+\.\d+$" -and (Test-Path $sshCfgPath)) {
+    $ifOut = (ssh -o BatchMode=yes -o ConnectTimeout=4 $SshFallbackHost "ifconfig" 2>$null) -join "`n"
+    $ethIp = if ($ifOut -match "inet\s+(169\.254\.\d+\.\d+)") { $Matches[1] } else { "" }
+    if ($ethIp -match "^169\.254\.\d+\.\d+$" -and (Test-Path $sshCfgPath)) {
         $cfg = [System.IO.File]::ReadAllText($sshCfgPath, [System.Text.Encoding]::UTF8)
-        $escHost = [regex]::Escape($EthSshHost)
-        $cfg = $cfg -replace "(Host\s+$escHost[\r\n]+\s+HostName\s+)[^\r\n]+", "`${1}$macEthIp"
+        $cfg = $cfg -replace "(Host\s+$([regex]::Escape($SshEthHost))[\r\n]+\s+HostName\s+)[^\r\n]+", "`${1}$ethIp"
         [System.IO.File]::WriteAllText($sshCfgPath, $cfg, (New-Object System.Text.UTF8Encoding $false))
-        Write-Host "Updated $EthSshHost -> $macEthIp" -ForegroundColor Green
-        $null = ssh -o BatchMode=yes -o ConnectTimeout=2 $EthSshHost "exit" 2>$null
-        if ($LASTEXITCODE -ne 0) {
-            $sshTarget = $WifiSshHost
-        }
+        $null = ssh -o BatchMode=yes -o ConnectTimeout=2 $SshEthHost "exit" 2>$null
+        if ($LASTEXITCODE -ne 0) { $sshTarget = $SshFallbackHost }
     } else {
-        Write-Host "Direct Ethernet unavailable, falling back to $WifiSshHost..." -ForegroundColor Yellow
-        $sshTarget = $WifiSshHost
+        $sshTarget = $SshFallbackHost
     }
 }
-Write-Host "Active transport: $sshTarget" -ForegroundColor Green
+Write-Host "Selected link: $sshTarget" -ForegroundColor Green
 
-# 3. Clean up stale local Deskflow / AudioBridge / SSH tunnels
-Stop-Process -Name "deskflow-core" -Force -ErrorAction SilentlyContinue
-Stop-Process -Name "deskflow" -Force -ErrorAction SilentlyContinue
-Stop-Process -Name "win-audio-rx" -Force -ErrorAction SilentlyContinue
-Get-CimInstance Win32_Process -Filter "Name='ssh.exe'" |
-    Where-Object {
-        $_.CommandLine -like "*${DeskflowPort}:127.0.0.1:${DeskflowPort}*" -or
-        $_.CommandLine -like "*${AudioPort}:127.0.0.1:${AudioPort}*" -or
-        $_.CommandLine -like "*${AudioCtrlPort}:127.0.0.1:${AudioCtrlPort}*"
-    } |
-    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+# 2. Stop previous instances
+& "$PSScriptRoot\stop-together.ps1" -SshTarget $sshTarget -Quiet
 Start-Sleep -Milliseconds 400
 
-# 4. Start TWO separate SSH reverse tunnels (mouse/KB isolated from continuous audio)
+# 3. Start isolated SSH tunnels: 24803 (P2P Input, IPQoS=lowdelay) and 24801+24802 (Audio + control)
 Start-Process -FilePath "ssh.exe" `
-    -ArgumentList "-N","-o","ExitOnForwardFailure=yes","-o","ServerAliveInterval=30","-o","IPQoS=lowdelay","-R","${DeskflowPort}:127.0.0.1:${DeskflowPort}",$sshTarget `
+    -ArgumentList "-N","-o","ExitOnForwardFailure=yes","-o","ServerAliveInterval=30","-o","IPQoS=lowdelay","-R","24803:127.0.0.1:24803",$sshTarget `
     -WindowStyle Hidden
 
 if (-not $NoAudio -and (Test-Path $AudioRxExe)) {
     Start-Process -FilePath "ssh.exe" `
-        -ArgumentList "-N","-o","ExitOnForwardFailure=yes","-o","ServerAliveInterval=30","-R","${AudioPort}:127.0.0.1:${AudioPort}","-R","${AudioCtrlPort}:127.0.0.1:${AudioCtrlPort}",$sshTarget `
+        -ArgumentList "-N","-o","ExitOnForwardFailure=yes","-o","ServerAliveInterval=30","-R","24801:127.0.0.1:24801","-R","24802:127.0.0.1:24802",$sshTarget `
         -WindowStyle Hidden
-    Start-Process -FilePath $AudioRxExe -ArgumentList "127.0.0.1:$AudioPort","127.0.0.1:$AudioCtrlPort"
+    Start-Process -FilePath $AudioRxExe -ArgumentList "127.0.0.1:24801","127.0.0.1:24802"
 }
 
-# 5. Start Windows Deskflow Server (elevated by default so parked center cursor hides cleanly on Win11)
-if (Test-Path $DeskflowExe) {
-    if ($NoElevate) {
-        Start-Process -FilePath $DeskflowExe
-    } else {
-        Start-Process -FilePath $DeskflowExe -Verb RunAs
-    }
-    Start-Sleep -Seconds 2
-} else {
-    Write-Warning "Deskflow not found at $DeskflowExe. Pass -DeskflowExe <path> or install Deskflow."
+# 4. Launch Windows P2P InputBridge
+if (-not (Test-Path $InputPeerExe)) {
+    throw "win-input-peer.exe not found at $InputPeerExe. Run input-bridge\windows\build.ps1 first."
 }
+$winPeerArgs = @("--listen","127.0.0.1:24803","--peer-edge",$MacEdge)
+if ($SwapCmdCtrl) { $winPeerArgs += "--swap-cmd-ctrl" }
+Start-Process -FilePath $InputPeerExe -ArgumentList $winPeerArgs -Verb RunAs
+Start-Sleep -Milliseconds 800
 
-# 6. Start Mac Deskflow client + MacAudioBridge.app
-$audioCmd = ""
+# 5. Launch macOS P2P InputBridge + AudioBridge
+$macPeerEdge = if ($MacEdge -eq "left") { "right" } else { "left" }
+$inputArgs = "--args --connect 127.0.0.1:24803 --peer-edge $macPeerEdge"
+if ($SwapCmdCtrl) { $inputArgs += " --swap-cmd-ctrl" }
+
+$remoteCmd = "open -n -a /Applications/MacInputBridge.app $inputArgs"
 if (-not $NoAudio) {
     $audioArgs = if ($MuteMacLocal) { "--args --mute-local" } else { "--args --keep-local" }
-    $audioCmd = "; pkill -f MacAudioBridge 2>/dev/null || true; open -n -a /Applications/MacAudioBridge.app $audioArgs"
+    $remoteCmd += "; open -n -a /Applications/MacAudioBridge.app $audioArgs"
 }
-ssh -o BatchMode=yes -o ConnectTimeout=5 $sshTarget "UID_NUM=`$(id -u); pkill -f Deskflow 2>/dev/null || true; sleep 0.3; launchctl kickstart -k gui/`$UID_NUM/com.deskflow.client 2>/dev/null || open -a /Applications/Deskflow.app${audioCmd}" 2>$null
+ssh -o BatchMode=yes -o ConnectTimeout=5 $sshTarget $remoteCmd 2>$null
 
-Write-Host "Together is running over [$sshTarget]." -ForegroundColor Green
-Start-Sleep -Seconds 2
+Write-Host "Together v3.0 is running ($sshTarget): Win <-> Mac simultaneous P2P input ready!" -ForegroundColor Green
