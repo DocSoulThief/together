@@ -8,6 +8,7 @@
 #![windows_subsystem = "windows"]
 
 use std::env;
+use std::ffi::c_void;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -261,7 +262,58 @@ fn handle_http(mut stream: TcpStream, state: Arc<Mutex<HubState>>) {
     }
 }
 
+type HWND = *mut c_void;
+type LPARAM = isize;
+type BOOL = i32;
+
+const SW_RESTORE: i32 = 9;
+
+#[link(name = "user32")]
+extern "system" {
+    fn EnumWindows(
+        lpEnumFunc: unsafe extern "system" fn(HWND, LPARAM) -> BOOL,
+        lParam: LPARAM,
+    ) -> BOOL;
+    fn GetWindowTextW(hWnd: HWND, lpString: *mut u16, nMaxCount: i32) -> i32;
+    fn IsWindowVisible(hWnd: HWND) -> BOOL;
+    fn ShowWindow(hWnd: HWND, nCmdShow: i32) -> BOOL;
+    fn SetForegroundWindow(hWnd: HWND) -> BOOL;
+}
+
+unsafe extern "system" fn enum_together_wnd(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    if IsWindowVisible(hwnd) == 0 {
+        return 1;
+    }
+    let mut title = [0u16; 256];
+    let len = GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32);
+    if len > 0 {
+        let s = String::from_utf16_lossy(&title[..len as usize]);
+        if s.starts_with("Together —") || s.contains("跨设备协同中枢") {
+            let out = &mut *(lparam as *mut HWND);
+            *out = hwnd;
+            return 0; // stop enumerating
+        }
+    }
+    1
+}
+
+fn focus_existing_window() -> bool {
+    let mut found: HWND = std::ptr::null_mut();
+    unsafe {
+        EnumWindows(enum_together_wnd, &mut found as *mut HWND as LPARAM);
+        if !found.is_null() {
+            ShowWindow(found, SW_RESTORE);
+            SetForegroundWindow(found);
+            return true;
+        }
+    }
+    false
+}
+
 fn open_app_window(url: &str) {
+    if focus_existing_window() {
+        return;
+    }
     let app_arg = format!("--app={url}");
     let edge_candidates = [
         r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
