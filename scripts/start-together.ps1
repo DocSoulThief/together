@@ -54,12 +54,12 @@ Start-Sleep -Milliseconds 400
 
 # 3. Start isolated SSH tunnels: 24803 (P2P Input, IPQoS=lowdelay) and 24801+24802 (Audio + control)
 Start-Process -FilePath "ssh.exe" `
-    -ArgumentList "-N","-o","ExitOnForwardFailure=yes","-o","ServerAliveInterval=30","-o","IPQoS=lowdelay","-R","24803:127.0.0.1:24803",$sshTarget `
+    -ArgumentList "-N","-o","BatchMode=yes","-o","ServerAliveInterval=10","-o","ServerAliveCountMax=3","-o","IPQoS=lowdelay","-R","24803:127.0.0.1:24803",$sshTarget `
     -WindowStyle Hidden
 
 if (-not $NoAudio -and (Test-Path $AudioRxExe)) {
     Start-Process -FilePath "ssh.exe" `
-        -ArgumentList "-N","-o","ExitOnForwardFailure=yes","-o","ServerAliveInterval=30","-R","24801:127.0.0.1:24801","-R","24802:127.0.0.1:24802",$sshTarget `
+        -ArgumentList "-N","-o","BatchMode=yes","-o","ServerAliveInterval=10","-o","ServerAliveCountMax=3","-R","24801:127.0.0.1:24801","-R","24802:127.0.0.1:24802",$sshTarget `
         -WindowStyle Hidden
     Start-Process -FilePath $AudioRxExe -ArgumentList "127.0.0.1:24801","127.0.0.1:24802","--no-tray"
 }
@@ -72,7 +72,7 @@ $keyBytes = New-Object byte[] 32
 [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($keyBytes)
 $udpKey = ($keyBytes | ForEach-Object { $_.ToString("x2") }) -join ""
 
-# Pick matching Windows IP for Mac UDP fast path (Ethernet 169.254.x.x when wired, LAN IP when on Wi-Fi)
+# Pick matching Windows IP for Mac UDP fast path (Ethernet 169.254.x.x when wired, real WLAN/LAN IP when on Wi-Fi)
 $winUdpIp = if ($sshTarget -eq $SshEthHost -and $winEthIp) {
     $winEthIp
 } else {
@@ -82,7 +82,8 @@ $winUdpIp = if ($sshTarget -eq $SshEthHost -and $winEthIp) {
             $_.IPAddress -notlike "169.254.*" -and
             $_.IPAddress -notlike "198.18.*" -and
             $_.IPAddress -notlike "100.*" -and
-            $_.InterfaceAlias -notmatch "Meta|Clash|Tailscale|Loopback|vEthernet|WSL"
+            $_.IPAddress -notlike "192.168.137.*" -and
+            $_.InterfaceAlias -match "WLAN|Wi-Fi|以太网|Ethernet"
         } |
         Select-Object -First 1 -ExpandProperty IPAddress)
 }
