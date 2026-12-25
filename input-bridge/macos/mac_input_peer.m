@@ -153,6 +153,8 @@ static pthread_mutex_t g_cursor_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 static double g_remote_x = 400.0;
 static double g_remote_y = 400.0;
+static atomic_int g_pending_rx_dx = 0;
+static atomic_int g_pending_rx_dy = 0;
 static int g_remote_btn_mask = 0; // bit 0 = left, 1 = right, 2 = middle
 static uint64_t g_remote_mod_flags = 0;
 static int g_edge_push_accum = 0;
@@ -555,6 +557,59 @@ static void inject_key(int32_t hid, bool pressed) {
     }
 }
 
+static void flush_remote_cursor(void) {
+    if (!atomic_load(&g_receiving_remote)) {
+        atomic_store(&g_pending_rx_dx, 0);
+        atomic_store(&g_pending_rx_dy, 0);
+        return;
+    }
+    int32_t dx = atomic_exchange(&g_pending_rx_dx, 0);
+    int32_t dy = atomic_exchange(&g_pending_rx_dy, 0);
+    if (dx == 0 && dy == 0) return;
+
+    CGRect b = main_screen_bounds();
+    pthread_mutex_lock(&g_cursor_mutex);
+    double nx = g_remote_x + (double)dx;
+    double ny = g_remote_y + (double)dy;
+    if (ny < b.origin.y) ny = b.origin.y;
+    if (ny > b.origin.y + b.size.height - 1.0) ny = b.origin.y + b.size.height - 1.0;
+
+    bool hit_return = (g_peer_edge == EDGE_RIGHT)
+        ? (nx > b.origin.x + b.size.width + 2.0)
+        : (nx < b.origin.x - 2.0);
+
+    if (hit_return) {
+        pthread_mutex_unlock(&g_cursor_mutex);
+        atomic_store(&g_receiving_remote, false);
+        g_remote_btn_mask = 0;
+        g_remote_mod_flags = 0;
+        int32_t y_norm = (int32_t)(((ny - b.origin.y) / fmax(b.size.height, 1.0)) * 10000.0);
+        int32_t peer_edge = (g_peer_edge == EDGE_RIGHT) ? EDGE_LEFT : EDGE_RIGHT;
+        send_packet(MSG_LEAVE, peer_edge, y_norm, 0);
+        update_menu_bar_ui();
+        return;
+    }
+
+    if (nx < b.origin.x) nx = b.origin.x;
+    if (nx > b.origin.x + b.size.width - 1.0) nx = b.origin.x + b.size.width - 1.0;
+    g_remote_x = nx;
+    g_remote_y = ny;
+    pthread_mutex_unlock(&g_cursor_mutex);
+
+    inject_mouse_move(nx, ny, dx, dy);
+}
+
+static void *cursor_pace_thread(void *arg) {
+    (void)arg;
+    for (;;) {
+        usleep(7000); // ~140Hz smooth pacing matched to macOS WindowServer
+        if (atomic_load(&g_receiving_remote)) {
+            flush_remote_cursor();
+        }
+    }
+    return NULL;
+}
+
 // --- Handle Incoming Packet from Windows ---
 static void handle_incoming(uint8_t msg_type, int32_t arg1, int32_t arg2, int32_t arg3) {
     (void)arg3;
@@ -593,41 +648,13 @@ static void handle_incoming(uint8_t msg_type, int32_t arg1, int32_t arg2, int32_
         }
         case MSG_MOUSE_MOVE: {
             if (!atomic_load(&g_receiving_remote)) return;
-            CGRect b = main_screen_bounds();
-
-            pthread_mutex_lock(&g_cursor_mutex);
-            double nx = g_remote_x + (double)arg1;
-            double ny = g_remote_y + (double)arg2;
-            if (ny < b.origin.y) ny = b.origin.y;
-            if (ny > b.origin.y + b.size.height - 1.0) ny = b.origin.y + b.size.height - 1.0;
-
-            bool hit_return = (g_peer_edge == EDGE_RIGHT)
-                ? (nx > b.origin.x + b.size.width + 2.0)
-                : (nx < b.origin.x - 2.0);
-
-            if (hit_return) {
-                pthread_mutex_unlock(&g_cursor_mutex);
-                atomic_store(&g_receiving_remote, false);
-                g_remote_btn_mask = 0;
-                g_remote_mod_flags = 0;
-                int32_t y_norm = (int32_t)(((ny - b.origin.y) / fmax(b.size.height, 1.0)) * 10000.0);
-                int32_t peer_edge = (g_peer_edge == EDGE_RIGHT) ? EDGE_LEFT : EDGE_RIGHT;
-                send_packet(MSG_LEAVE, peer_edge, y_norm, 0);
-                update_menu_bar_ui();
-                return;
-            }
-
-            if (nx < b.origin.x) nx = b.origin.x;
-            if (nx > b.origin.x + b.size.width - 1.0) nx = b.origin.x + b.size.width - 1.0;
-            g_remote_x = nx;
-            g_remote_y = ny;
-            pthread_mutex_unlock(&g_cursor_mutex);
-
-            inject_mouse_move(nx, ny, arg1, arg2);
+            atomic_fetch_add(&g_pending_rx_dx, arg1);
+            atomic_fetch_add(&g_pending_rx_dy, arg2);
             break;
         }
         case MSG_MOUSE_BTN: {
             if (atomic_load(&g_receiving_remote)) {
+                flush_remote_cursor();
                 inject_mouse_btn(arg1, arg2 != 0);
             }
             break;
@@ -1137,6 +1164,10 @@ int main(int argc, const char *argv[]) {
         AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)opts);
 
         g_inject_source = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+        if (g_inject_source) {
+            // Prevent macOS default 0.25s local event suppression after synthetic mouse moves!
+            CGEventSourceSetLocalEventsSuppressionInterval(g_inject_source, 0.0);
+        }
 
         // Setup Menu Bar Icon
         g_status_item = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
@@ -1180,7 +1211,11 @@ int main(int argc, const char *argv[]) {
             }
         }];
 
-        // Start TCP network thread + optional Native Encrypted UDP Fast Path thread
+        // Start 140Hz WindowServer cursor pacer + TCP + optional UDP threads
+        pthread_t ptid;
+        pthread_create(&ptid, NULL, cursor_pace_thread, NULL);
+        pthread_detach(ptid);
+
         pthread_t tid;
         pthread_create(&tid, NULL, net_thread, NULL);
         pthread_detach(tid);

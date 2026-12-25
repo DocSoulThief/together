@@ -491,6 +491,8 @@ struct Shared {
     udp_key: Mutex<Option<[u8; 32]>>,
     udp_active: AtomicBool,
     udp_tx_seq: AtomicU32,
+    pending_dx: AtomicI32,
+    pending_dy: AtomicI32,
     held_remote_keys: Mutex<HashSet<u32>>,
     held_local_injected_keys: Mutex<HashSet<u16>>,
     remote_cursor_x: Mutex<f64>,
@@ -610,8 +612,19 @@ fn enter_remote(y_px: i32) {
     notify_tray_update();
 }
 
+fn flush_pending_mouse_move() {
+    let s = shared();
+    let dx = s.pending_dx.swap(0, Ordering::AcqRel);
+    let dy = s.pending_dy.swap(0, Ordering::AcqRel);
+    if dx != 0 || dy != 0 {
+        send_packet(MSG_MOUSE_MOVE, dx, dy, 0);
+    }
+}
+
 fn force_local() {
     let s = shared();
+    s.pending_dx.store(0, Ordering::SeqCst);
+    s.pending_dy.store(0, Ordering::SeqCst);
     let was_remote = s.state.swap(STATE_LOCAL, Ordering::SeqCst) == STATE_REMOTE;
     s.edge_push_accum.store(0, Ordering::SeqCst);
     if was_remote {
@@ -1079,29 +1092,34 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, w_param: WPARAM, l_param: L
         let msg = w_param as UINT;
         match msg {
             WM_MOUSEMOVE => {
-                // If Raw Input is active, WM_INPUT sends deltas; otherwise fallback to WH_MOUSE_LL deltas!
+                // If Raw Input is active, WM_INPUT accumulates deltas; otherwise fallback to WH_MOUSE_LL!
                 if !s.raw_input_seen.load(Ordering::Relaxed) {
                     let dx = info.pt.x - s.park_x.load(Ordering::Relaxed);
                     let dy = info.pt.y - s.park_y.load(Ordering::Relaxed);
                     if dx != 0 || dy != 0 {
-                        send_packet(MSG_MOUSE_MOVE, dx, dy, 0);
+                        s.pending_dx.fetch_add(dx, Ordering::Relaxed);
+                        s.pending_dy.fetch_add(dy, Ordering::Relaxed);
                     }
                 }
                 return 1;
             }
             WM_LBUTTONDOWN => {
+                flush_pending_mouse_move();
                 send_packet(MSG_MOUSE_BTN, 0, 1, 0);
                 return 1;
             }
             WM_LBUTTONUP => {
+                flush_pending_mouse_move();
                 send_packet(MSG_MOUSE_BTN, 0, 0, 0);
                 return 1;
             }
             WM_RBUTTONDOWN => {
+                flush_pending_mouse_move();
                 send_packet(MSG_MOUSE_BTN, 1, 1, 0);
                 return 1;
             }
             WM_RBUTTONUP => {
+                flush_pending_mouse_move();
                 send_packet(MSG_MOUSE_BTN, 1, 0, 0);
                 return 1;
             }
@@ -1273,7 +1291,8 @@ fn handle_raw_mouse(l_param: LPARAM) {
     }
 
     if s.state.load(Ordering::SeqCst) == STATE_REMOTE {
-        send_packet(MSG_MOUSE_MOVE, dx, dy, 0);
+        s.pending_dx.fetch_add(dx, Ordering::Relaxed);
+        s.pending_dy.fetch_add(dy, Ordering::Relaxed);
         return;
     }
 
@@ -1505,6 +1524,8 @@ fn main() {
         udp_key: Mutex::new(udp_key),
         udp_active: AtomicBool::new(false),
         udp_tx_seq: AtomicU32::new(1),
+        pending_dx: AtomicI32::new(0),
+        pending_dy: AtomicI32::new(0),
         held_remote_keys: Mutex::new(HashSet::new()),
         held_local_injected_keys: Mutex::new(HashSet::new()),
         remote_cursor_x: Mutex::new(0.0),
@@ -1515,6 +1536,16 @@ fn main() {
         park_y: AtomicI32::new(0),
     });
     let _ = SHARED.set(state);
+
+    // 200Hz (5ms) Mouse Delta Coalescer: turns 1000Hz gaming mouse bursts into silky 200Hz packets!
+    thread::spawn(move || {
+        loop {
+            thread::sleep(Duration::from_millis(5));
+            if shared().state.load(Ordering::Relaxed) == STATE_REMOTE {
+                flush_pending_mouse_move();
+            }
+        }
+    });
 
     // TCP listener thread (symmetric P2P once accepted)
     let addr_clone = listen_addr.clone();
