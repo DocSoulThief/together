@@ -447,10 +447,10 @@ unsafe extern "system" fn tray_wnd_proc(hwnd: HWND, msg: UINT, w_param: WPARAM, 
                 }
             } else if ev == WM_RBUTTONUP {
                 let menu = CreatePopupMenu();
-                AppendMenuW(menu, MF_STRING, CMD_OPEN, wide("打开 Together 协同中枢").as_ptr());
+                AppendMenuW(menu, MF_STRING, CMD_OPEN, wide("打开 Together").as_ptr());
                 AppendMenuW(menu, MF_SEPARATOR, 0, null());
-                AppendMenuW(menu, MF_STRING, CMD_START, wide("启动双端服务").as_ptr());
-                AppendMenuW(menu, MF_STRING, CMD_STOP, wide("停止双端服务").as_ptr());
+                AppendMenuW(menu, MF_STRING, CMD_START, wide("启动双端").as_ptr());
+                AppendMenuW(menu, MF_STRING, CMD_STOP, wide("停止双端").as_ptr());
                 AppendMenuW(menu, MF_SEPARATOR, 0, null());
                 AppendMenuW(menu, MF_STRING, CMD_QUIT, wide("退出 Together").as_ptr());
                 let mut pt = POINT { x: 0, y: 0 };
@@ -526,7 +526,7 @@ fn run_single_tray(ico_path: PathBuf) {
         nid.u_flags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         nid.u_callback_message = WM_APP_TRAY;
         nid.h_icon = hicon;
-        let tip = wide("Together — 跨设备协同中枢 (点击打开)");
+        let tip = wide("Together");
         let n = tip.len().min(nid.sz_tip.len() - 1);
         nid.sz_tip[..n].copy_from_slice(&tip[..n]);
         Shell_NotifyIconW(NIM_ADD, &nid);
@@ -549,7 +549,7 @@ unsafe extern "system" fn enum_together_wnd(hwnd: HWND, lparam: LPARAM) -> BOOL 
     let len = GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32);
     if len > 0 {
         let s = String::from_utf16_lossy(&title[..len as usize]);
-        if s.starts_with("Together —") || s.contains("跨设备协同中枢") {
+        if s == "Together" || s.starts_with("Together ") || s.starts_with("Together —") {
             let out = &mut *(lparam as *mut HWND);
             *out = hwnd;
             return 0; // stop enumerating

@@ -1,10 +1,10 @@
 # Together
 
-> 一根网线（或 Wi-Fi）让 **Windows 主机** 与 **MacBook** 融为一台超级工作站：**统一桌面控制中枢 + 自研对称 P2P 双向跨屏键鼠 + 交叉外设路由（Mac 键盘 + Win 鼠标同控）+ 零驱动 48kHz 无损立体声音频桥**。
+> 一根网线（或 Wi-Fi）让 **Windows** 与 **Mac** 融为一体：**Together 桌面应用 + 自研对称 P2P 双向跨屏键鼠 + 交叉输入（Mac 键盘 + Win 鼠标同控）+ 零驱动 48kHz 无损立体声音频桥**。
 
-## 核心特性（v4.0）
+## 核心特性（v4.2）
 
-- **统一桌面控制中枢（`hub/`）**
+- **Together 极简桌面控制台（`hub/`）**
   - 单文件零依赖 Rust 后端（`together-hub.exe`，仅 ~360 KB，内嵌深色玻璃态 Web Dashboard），以独立桌面应用窗口打开（`http://127.0.0.1:24880`），无需 Node.js / Electron 庞大运行时。
   - **可视化双屏拓扑**：实时显示千兆直连网线 / Wi-Fi 链路与延迟、当前指针控制流向（`Win → Mac` / `Mac → Win` / `⇄ 双向就绪`）以及音频桥状态，支持一键启动 / 停止双端全部服务与隧道。
 - **自研对称 P2P 双向跨屏键鼠 + 交叉外设路由（`input-bridge/` v3.1）**
@@ -16,7 +16,7 @@
     - 也支持随时独立指定每台键盘为「跟随光标 / 仅控本机 / 固定发往对方」。
   - **原生低延迟手感**：Windows 使用 `WM_INPUT` Raw Input 读取未裁剪硬件增量并停靠在屏幕边缘（无居中残留光标）；macOS 使用原生 `CGEventTap` + `CGEventPost`；内置 `Ctrl+Alt+Esc`（Win）/ `Ctrl+Option+Esc`（Mac）紧急退出快捷键。
 - **零驱动 Mac → Windows 48kHz 无损音频桥（`audio-bridge/` v2.1）**
-  - 支持在 **Together 协同中枢面板**、**Windows 系统托盘** 与 **macOS 菜单栏（`🔊`）** 三处实时双向切换：
+  - 支持在 **Together 主界面**、**Windows 系统托盘** 与 **macOS 菜单栏** 实时切换：
     1. 播放路由：`双端同时播放`（默认）/ `仅 Win 播放（静音 Mac）` / `仅 Mac 本地（暂停转发）`；
     2. 实时热切换 Windows 任意耳机/音箱 与 Mac 任意蓝牙耳机/扬声器；
   - 严格按连接生命周期管理 CoreAudio Tap，断开瞬间恢复 Mac 本地音频路由。
@@ -67,8 +67,8 @@ together/
   ./audio-bridge/macos/build.sh
   ```
 
-### 2. 启动协同中枢
-直接运行 `.\hub\windows\together-hub.exe`，会自动弹出 **Together 协同中枢** 桌面窗口，点击右上角 **「一键启动双端」** 即可体验双向跨屏、交叉外设组合与无损音频路由。
+### 2. 启动 Together
+直接运行 `.\hub\windows\together-hub.exe`，会自动打开 **Together** 桌面窗口，点击右上角 **「启动双端」** 即可体验双向跨屏、交叉输入与无损音频。
 
 > 首次在 macOS 启动 `MacInputBridge.app` 时，请在「系统设置 → 隐私与安全性 → 辅助功能」勾选 `MacInputBridge`。
 
