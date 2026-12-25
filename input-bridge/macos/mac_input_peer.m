@@ -34,6 +34,73 @@
 #define MSG_PING        8
 #define MSG_PONG        9
 #define MSG_CONFIG      11
+#define MSG_UDP_HELLO   12
+#define MSG_UDP_ACK     13
+
+// --- RFC 8439 ChaCha20 Stream Cipher + Keyed Tag ---
+static inline uint32_t rotl32(uint32_t v, int c) { return (v << c) | (v >> (32 - c)); }
+static inline void chacha_qr(uint32_t x[16], int a, int b, int c, int d) {
+    x[a] += x[b]; x[d] ^= x[a]; x[d] = rotl32(x[d], 16);
+    x[c] += x[d]; x[b] ^= x[c]; x[b] = rotl32(x[b], 12);
+    x[a] += x[b]; x[d] ^= x[a]; x[d] = rotl32(x[d], 8);
+    x[c] += x[d]; x[b] ^= x[c]; x[b] = rotl32(x[b], 7);
+}
+static void chacha20_block(const uint8_t key[32], uint32_t counter, const uint8_t nonce[12], uint8_t out[64]) {
+    uint32_t st[16];
+    st[0] = 0x61707865; st[1] = 0x3320646e; st[2] = 0x79622d32; st[3] = 0x6b206574;
+    for (int i = 0; i < 8; i++) memcpy(&st[4 + i], key + 4 * i, 4);
+    st[12] = counter;
+    for (int i = 0; i < 3; i++) memcpy(&st[13 + i], nonce + 4 * i, 4);
+    uint32_t w[16];
+    memcpy(w, st, sizeof(w));
+    for (int i = 0; i < 10; i++) {
+        chacha_qr(w, 0, 4, 8, 12); chacha_qr(w, 1, 5, 9, 13); chacha_qr(w, 2, 6, 10, 14); chacha_qr(w, 3, 7, 11, 15);
+        chacha_qr(w, 0, 5, 10, 15); chacha_qr(w, 1, 6, 11, 12); chacha_qr(w, 2, 7, 8, 13); chacha_qr(w, 3, 4, 9, 14);
+    }
+    for (int i = 0; i < 16; i++) {
+        uint32_t v = w[i] + st[i];
+        memcpy(out + 4 * i, &v, 4);
+    }
+}
+static bool parse_hex_key(const char *hex, uint8_t out[32]) {
+    if (!hex || strlen(hex) != 64) return false;
+    for (int i = 0; i < 32; i++) {
+        unsigned int byte = 0;
+        if (sscanf(hex + 2 * i, "%2x", &byte) != 1) return false;
+        out[i] = (uint8_t)byte;
+    }
+    return true;
+}
+static void udp_encrypt_frame(const uint8_t key[32], uint32_t dir, uint32_t seq, const uint8_t plain16[16], uint8_t out[28]) {
+    uint8_t nonce[12] = {0};
+    memcpy(nonce, &dir, 4);
+    memcpy(nonce + 4, &seq, 4);
+    uint8_t ks[64], tag_ks[64];
+    chacha20_block(key, 1, nonce, ks);
+    memcpy(out, &seq, 4);
+    for (int i = 0; i < 16; i++) out[4 + i] = plain16[i] ^ ks[i];
+    chacha20_block(key, 0, nonce, tag_ks);
+    for (int i = 0; i < 8; i++) out[20 + i] = tag_ks[i] ^ out[4 + i] ^ out[12 + i] ^ tag_ks[8 + i];
+}
+static bool udp_decrypt_frame(const uint8_t key[32], uint32_t dir, const uint8_t pkt[28], uint32_t *seq_out, uint8_t plain16[16]) {
+    uint32_t seq = 0;
+    memcpy(&seq, pkt, 4);
+    uint8_t nonce[12] = {0};
+    memcpy(nonce, &dir, 4);
+    memcpy(nonce + 4, &seq, 4);
+    uint8_t tag_ks[64], ks[64];
+    chacha20_block(key, 0, nonce, tag_ks);
+    uint8_t diff = 0;
+    for (int i = 0; i < 8; i++) {
+        uint8_t expected = tag_ks[i] ^ pkt[4 + i] ^ pkt[12 + i] ^ tag_ks[8 + i];
+        diff |= (uint8_t)(expected ^ pkt[20 + i]);
+    }
+    if (diff != 0) return false;
+    chacha20_block(key, 1, nonce, ks);
+    for (int i = 0; i < 16; i++) plain16[i] = pkt[4 + i] ^ ks[i];
+    *seq_out = seq;
+    return true;
+}
 
 #define CFG_CROSS_DEVICE    1
 #define CFG_MAC_KB_ROUTE    2
@@ -75,6 +142,12 @@ static atomic_bool g_swap_cmd_ctrl = false;
 static atomic_bool g_natural_scroll = false; // false = standard wheel direction Win->Mac
 
 static int g_sock = -1;
+static int g_udp_sock = -1;
+static struct sockaddr_in g_udp_addr;
+static bool g_udp_configured = false;
+static uint8_t g_udp_key[32];
+static atomic_bool g_udp_active = false;
+static atomic_uint g_udp_tx_seq = 1;
 static pthread_mutex_t g_tx_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_cursor_mutex = PTHREAD_MUTEX_INITIALIZER;
 
@@ -112,6 +185,17 @@ static void send_packet(uint8_t msg_type, int32_t arg1, int32_t arg2, int32_t ar
     memcpy(buf + 8, &arg2, 4);
     memcpy(buf + 12, &arg3, 4);
 
+    // Fast path: stream high-frequency pointer/wheel packets over Encrypted UDP when active!
+    if ((msg_type == MSG_MOUSE_MOVE || msg_type == MSG_MOUSE_WHEEL) &&
+        atomic_load(&g_udp_active) && g_udp_sock >= 0) {
+        uint32_t seq = atomic_fetch_add(&g_udp_tx_seq, 1);
+        uint8_t pkt[28];
+        udp_encrypt_frame(g_udp_key, 2, seq, buf, pkt); // dir=2 (Mac -> Win)
+        if (sendto(g_udp_sock, pkt, sizeof(pkt), 0, (struct sockaddr *)&g_udp_addr, sizeof(g_udp_addr)) == 28) {
+            return;
+        }
+    }
+
     pthread_mutex_lock(&g_tx_mutex);
     if (g_sock >= 0) {
         ssize_t sent = 0;
@@ -121,6 +205,7 @@ static void send_packet(uint8_t msg_type, int32_t arg1, int32_t arg2, int32_t ar
                 close(g_sock);
                 g_sock = -1;
                 atomic_store(&g_connected, false);
+                atomic_store(&g_udp_active, false);
                 break;
             }
             sent += n;
@@ -595,6 +680,57 @@ static void handle_incoming(uint8_t msg_type, int32_t arg1, int32_t arg2, int32_
     }
 }
 
+// --- Native Encrypted UDP Fast Path Thread ---
+static void *udp_thread(void *arg) {
+    (void)arg;
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) return NULL;
+    struct timeval tv;
+    tv.tv_sec = 0;
+    tv.tv_usec = 500000;
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    g_udp_sock = fd;
+
+    uint32_t last_seq = 0;
+    double last_hello = 0.0;
+    uint8_t pkt[28];
+
+    for (;;) {
+        double now = now_sec();
+        if (atomic_load(&g_connected) && (now - last_hello) >= (atomic_load(&g_udp_active) ? 5.0 : 0.6)) {
+            uint8_t hello[16] = {0};
+            hello[0] = MSG_UDP_HELLO;
+            uint32_t seq = atomic_fetch_add(&g_udp_tx_seq, 1);
+            uint8_t enc[28];
+            udp_encrypt_frame(g_udp_key, 2, seq, hello, enc);
+            sendto(fd, enc, sizeof(enc), 0, (struct sockaddr *)&g_udp_addr, sizeof(g_udp_addr));
+            last_hello = now;
+        }
+
+        ssize_t n = recvfrom(fd, pkt, sizeof(pkt), 0, NULL, NULL);
+        if (n != 28) continue;
+
+        uint32_t seq = 0;
+        uint8_t plain[16];
+        if (!udp_decrypt_frame(g_udp_key, 1, pkt, &seq, plain)) continue; // dir=1 (Win -> Mac)
+
+        uint8_t msg_type = plain[0];
+        if (msg_type == MSG_UDP_ACK) {
+            atomic_store(&g_udp_active, true);
+            continue;
+        }
+        if ((uint32_t)(seq - last_seq) > 0x80000000U) continue;
+        last_seq = seq;
+
+        int32_t arg1, arg2, arg3;
+        memcpy(&arg1, plain + 4, 4);
+        memcpy(&arg2, plain + 8, 4);
+        memcpy(&arg3, plain + 12, 4);
+        handle_incoming(msg_type, arg1, arg2, arg3);
+    }
+    return NULL;
+}
+
 // --- Network Thread (Auto-Reconnects to 127.0.0.1:24803 via SSH Tunnel) ---
 static void *net_thread(void *arg) {
     (void)arg;
@@ -965,6 +1101,26 @@ int main(int argc, const char *argv[]) {
                 }
             } else if (strcmp(argv[i], "--peer-edge") == 0 && i + 1 < argc) {
                 g_peer_edge = (strcasecmp(argv[++i], "left") == 0) ? EDGE_LEFT : EDGE_RIGHT;
+            } else if (strcmp(argv[i], "--udp-target") == 0 && i + 1 < argc) {
+                const char *hp = argv[++i];
+                const char *colon = strchr(hp, ':');
+                if (colon) {
+                    char uhost[128] = {0};
+                    size_t len = (size_t)(colon - hp);
+                    if (len < sizeof(uhost)) {
+                        memcpy(uhost, hp, len);
+                        memset(&g_udp_addr, 0, sizeof(g_udp_addr));
+                        g_udp_addr.sin_family = AF_INET;
+                        g_udp_addr.sin_port = htons((uint16_t)atoi(colon + 1));
+                        if (inet_pton(AF_INET, uhost, &g_udp_addr.sin_addr) == 1) {
+                            g_udp_configured = true;
+                        }
+                    }
+                }
+            } else if (strcmp(argv[i], "--udp-key") == 0 && i + 1 < argc) {
+                if (!parse_hex_key(argv[++i], g_udp_key)) {
+                    g_udp_configured = false;
+                }
             } else if (strcmp(argv[i], "--swap-cmd-ctrl") == 0) {
                 atomic_store(&g_swap_cmd_ctrl, true);
             }
@@ -1024,10 +1180,16 @@ int main(int argc, const char *argv[]) {
             }
         }];
 
-        // Start network thread
+        // Start TCP network thread + optional Native Encrypted UDP Fast Path thread
         pthread_t tid;
         pthread_create(&tid, NULL, net_thread, NULL);
         pthread_detach(tid);
+
+        if (g_udp_configured) {
+            pthread_t utid;
+            pthread_create(&utid, NULL, udp_thread, NULL);
+            pthread_detach(utid);
+        }
 
         update_menu_bar_ui();
         [NSApp run];

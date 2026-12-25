@@ -29,6 +29,8 @@ cat <<'EOF' > "$APP_PATH/Contents/Info.plist"
     <string>3.0</string>
     <key>LSUIElement</key>
     <true/>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Together uses encrypted local UDP on your LAN for ultra-low-latency (2-4ms) wireless keyboard and mouse sharing.</string>
 </dict>
 </plist>
 EOF

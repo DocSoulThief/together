@@ -214,8 +214,8 @@
         <rect x="110" y="86" width="100" height="84" rx="42" fill="none" stroke="#a1a1aa" stroke-width="18"/>
       </svg>
       <div>
-        <div class="brand-title">Together <span class="tag">v4.2</span></div>
-        <div class="brand-sub">Win ↔ Mac 跨屏键鼠 · 交叉输入 · 无损音频</div>
+        <div class="brand-title">Together <span class="tag">v5.0</span></div>
+        <div class="brand-sub">Win ↔ Mac 跨屏键鼠 · 交叉输入 · 加密 UDP 极速无线 · 无损音频</div>
       </div>
     </div>
     <div class="actions">
@@ -442,28 +442,29 @@ async function refreshStatus() {
     const res = await fetch('/api/status');
     const d = await res.json();
 
+    const inp = d.input || {};
+    const udpTag = inp.udp_active ? ' · UDP 直连' : '';
     const lp = document.getElementById('linkPill');
     const lt = document.getElementById('linkText');
     lp.className = 'status-chip';
     if (d.link.target === 'mac-eth') {
       lp.classList.add('ok');
       const rttTxt = d.link.rtt_ms === 0 ? '<1ms' : (d.link.rtt_ms > 0 ? d.link.rtt_ms + 'ms' : 'OK');
-      lt.textContent = `千兆直连 · ${rttTxt}`;
+      lt.textContent = `千兆直连${udpTag} · ${rttTxt}`;
     } else if (d.link.target === 'mac') {
-      lp.classList.add('warn');
+      lp.classList.add(inp.udp_active ? 'ok' : 'warn');
       const rttTxt = d.link.rtt_ms === 0 ? '<1ms' : (d.link.rtt_ms > 0 ? d.link.rtt_ms + 'ms' : 'OK');
-      lt.textContent = `Wi-Fi · ${rttTxt}`;
+      lt.textContent = `Wi-Fi${udpTag} · ${rttTxt}`;
     } else if (d.link.target === 'checking') {
       lt.textContent = '检测通道中';
     } else {
       lt.textContent = 'Mac 未在线';
     }
 
-    const inp = d.input || {};
     document.getElementById('axBanner').style.display = (inp.connected && inp.mac_ax_trusted === false) ? 'flex' : 'none';
 
     const inpPill = document.getElementById('inputStatusPill');
-    inpPill.innerHTML = `<span class="dot" style="background:${inp.connected ? 'var(--ok)' : (d.input_running ? 'var(--warn)' : 'var(--text-3)')}"></span>${inp.connected ? '已连接' : (d.input_running ? '等待 Mac' : '未启动')}`;
+    inpPill.innerHTML = `<span class="dot" style="background:${inp.connected ? 'var(--ok)' : (d.input_running ? 'var(--warn)' : 'var(--text-3)')}"></span>${inp.connected ? (inp.udp_active ? 'UDP 极速已连' : 'TCP 已连接') : (d.input_running ? '等待 Mac' : '未启动')}`;
 
     const flow = document.getElementById('flowBadge');
     const macCard = document.getElementById('macCard');

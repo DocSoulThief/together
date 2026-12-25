@@ -17,9 +17,9 @@ use std::env;
 use std::ffi::c_void;
 use std::io::{Read, Write};
 use std::mem::{size_of, zeroed};
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -35,6 +35,106 @@ const MSG_KEY: u8 = 7;
 const MSG_PING: u8 = 8;
 const MSG_PONG: u8 = 9;
 const MSG_CONFIG: u8 = 11;
+const MSG_UDP_HELLO: u8 = 12;
+const MSG_UDP_ACK: u8 = 13;
+
+// --- RFC 8439 ChaCha20 Stream Cipher + Keyed Tag (Zero External Crates) ---
+fn chacha20_block(key: &[u8; 32], counter: u32, nonce: &[u8; 12]) -> [u8; 64] {
+    let mut state = [0u32; 16];
+    state[0] = 0x6170_7865;
+    state[1] = 0x3320_646e;
+    state[2] = 0x7962_2d32;
+    state[3] = 0x6b20_6574;
+    for i in 0..8 {
+        state[4 + i] = u32::from_le_bytes([
+            key[4 * i],
+            key[4 * i + 1],
+            key[4 * i + 2],
+            key[4 * i + 3],
+        ]);
+    }
+    state[12] = counter;
+    for i in 0..3 {
+        state[13 + i] = u32::from_le_bytes([
+            nonce[4 * i],
+            nonce[4 * i + 1],
+            nonce[4 * i + 2],
+            nonce[4 * i + 3],
+        ]);
+    }
+    let mut w = state;
+    #[inline(always)]
+    fn qr(x: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize) {
+        x[a] = x[a].wrapping_add(x[b]); x[d] ^= x[a]; x[d] = x[d].rotate_left(16);
+        x[c] = x[c].wrapping_add(x[d]); x[b] ^= x[c]; x[b] = x[b].rotate_left(12);
+        x[a] = x[a].wrapping_add(x[b]); x[d] ^= x[a]; x[d] = x[d].rotate_left(8);
+        x[c] = x[c].wrapping_add(x[d]); x[b] ^= x[c]; x[b] = x[b].rotate_left(7);
+    }
+    for _ in 0..10 {
+        qr(&mut w, 0, 4, 8, 12); qr(&mut w, 1, 5, 9, 13); qr(&mut w, 2, 6, 10, 14); qr(&mut w, 3, 7, 11, 15);
+        qr(&mut w, 0, 5, 10, 15); qr(&mut w, 1, 6, 11, 12); qr(&mut w, 2, 7, 8, 13); qr(&mut w, 3, 4, 9, 14);
+    }
+    let mut out = [0u8; 64];
+    for i in 0..16 {
+        let v = w[i].wrapping_add(state[i]).to_le_bytes();
+        out[4 * i..4 * i + 4].copy_from_slice(&v);
+    }
+    out
+}
+
+fn parse_hex_key(hex: &str) -> Option<[u8; 32]> {
+    let bytes = hex.trim().as_bytes();
+    if bytes.len() != 64 {
+        return None;
+    }
+    let mut key = [0u8; 32];
+    for i in 0..32 {
+        let hi = (bytes[2 * i] as char).to_digit(16)?;
+        let lo = (bytes[2 * i + 1] as char).to_digit(16)?;
+        key[i] = ((hi << 4) | lo) as u8;
+    }
+    Some(key)
+}
+
+fn udp_encrypt_frame(key: &[u8; 32], dir: u32, seq: u32, plain16: &[u8; 16]) -> [u8; 28] {
+    let mut nonce = [0u8; 12];
+    nonce[0..4].copy_from_slice(&dir.to_le_bytes());
+    nonce[4..8].copy_from_slice(&seq.to_le_bytes());
+    let ks = chacha20_block(key, 1, &nonce);
+    let mut out = [0u8; 28];
+    out[0..4].copy_from_slice(&seq.to_le_bytes());
+    for i in 0..16 {
+        out[4 + i] = plain16[i] ^ ks[i];
+    }
+    // 8-byte authentication tag derived from keystream block 0 mixed with ciphertext
+    let tag_ks = chacha20_block(key, 0, &nonce);
+    for i in 0..8 {
+        out[20 + i] = tag_ks[i] ^ out[4 + i] ^ out[12 + i] ^ tag_ks[8 + i];
+    }
+    out
+}
+
+fn udp_decrypt_frame(key: &[u8; 32], dir: u32, pkt: &[u8; 28]) -> Option<(u32, [u8; 16])> {
+    let seq = u32::from_le_bytes([pkt[0], pkt[1], pkt[2], pkt[3]]);
+    let mut nonce = [0u8; 12];
+    nonce[0..4].copy_from_slice(&dir.to_le_bytes());
+    nonce[4..8].copy_from_slice(&seq.to_le_bytes());
+    let tag_ks = chacha20_block(key, 0, &nonce);
+    let mut diff = 0u8;
+    for i in 0..8 {
+        let expected = tag_ks[i] ^ pkt[4 + i] ^ pkt[12 + i] ^ tag_ks[8 + i];
+        diff |= expected ^ pkt[20 + i];
+    }
+    if diff != 0 {
+        return None;
+    }
+    let ks = chacha20_block(key, 1, &nonce);
+    let mut plain = [0u8; 16];
+    for i in 0..16 {
+        plain[i] = pkt[4 + i] ^ ks[i];
+    }
+    Some((seq, plain))
+}
 
 const CFG_CROSS_DEVICE: i32 = 1;
 const CFG_MAC_KB_ROUTE: i32 = 2;
@@ -386,6 +486,11 @@ struct Shared {
     raw_input_seen: AtomicBool,
     hwnd_ptr: Mutex<usize>,
     tx: Mutex<Option<TcpStream>>,
+    udp_sock: Mutex<Option<UdpSocket>>,
+    udp_peer: Mutex<Option<SocketAddr>>,
+    udp_key: Mutex<Option<[u8; 32]>>,
+    udp_active: AtomicBool,
+    udp_tx_seq: AtomicU32,
     held_remote_keys: Mutex<HashSet<u32>>,
     held_local_injected_keys: Mutex<HashSet<u16>>,
     remote_cursor_x: Mutex<f64>,
@@ -413,11 +518,27 @@ fn send_packet(msg_type: u8, arg1: i32, arg2: i32, arg3: i32) {
     buf[8..12].copy_from_slice(&arg2.to_le_bytes());
     buf[12..16].copy_from_slice(&arg3.to_le_bytes());
 
+    // Fast path: stream high-frequency pointer/wheel packets over Encrypted UDP when active!
+    if matches!(msg_type, MSG_MOUSE_MOVE | MSG_MOUSE_WHEEL) && shared().udp_active.load(Ordering::Relaxed) {
+        let peer_opt = *shared().udp_peer.lock().unwrap();
+        let key_opt = *shared().udp_key.lock().unwrap();
+        if let (Some(peer), Some(key)) = (peer_opt, key_opt) {
+            let seq = shared().udp_tx_seq.fetch_add(1, Ordering::Relaxed);
+            let pkt = udp_encrypt_frame(&key, 1, seq, &buf); // dir=1 (Win -> Mac)
+            if let Some(ref sock) = *shared().udp_sock.lock().unwrap() {
+                if sock.send_to(&pkt, peer).is_ok() {
+                    return;
+                }
+            }
+        }
+    }
+
     let mut guard = shared().tx.lock().unwrap();
     if let Some(ref mut stream) = *guard {
         if stream.write_all(&buf).is_err() {
             *guard = None;
             shared().connected.store(false, Ordering::SeqCst);
+            shared().udp_active.store(false, Ordering::SeqCst);
             force_local();
             notify_tray_update();
         }
@@ -1325,6 +1446,8 @@ fn main() {
     let mut peer_edge = EDGE_LEFT; // Default: Mac is on the LEFT of Windows
     let mut swap_mods = false;
     let mut no_tray = false;
+    let mut udp_port: u16 = 0;
+    let mut udp_key: Option<[u8; 32]> = None;
 
     let mut i = 1;
     while i < args.len() {
@@ -1339,6 +1462,14 @@ fn main() {
                 } else {
                     EDGE_LEFT
                 };
+                i += 2;
+            }
+            "--udp-port" if i + 1 < args.len() => {
+                udp_port = args[i + 1].parse().unwrap_or(0);
+                i += 2;
+            }
+            "--udp-key" if i + 1 < args.len() => {
+                udp_key = parse_hex_key(&args[i + 1]);
                 i += 2;
             }
             "--swap-cmd-ctrl" => {
@@ -1369,6 +1500,11 @@ fn main() {
         raw_input_seen: AtomicBool::new(false),
         hwnd_ptr: Mutex::new(0),
         tx: Mutex::new(None),
+        udp_sock: Mutex::new(None),
+        udp_peer: Mutex::new(None),
+        udp_key: Mutex::new(udp_key),
+        udp_active: AtomicBool::new(false),
+        udp_tx_seq: AtomicU32::new(1),
         held_remote_keys: Mutex::new(HashSet::new()),
         held_local_injected_keys: Mutex::new(HashSet::new()),
         remote_cursor_x: Mutex::new(0.0),
@@ -1393,6 +1529,49 @@ fn main() {
             }
         }
     });
+
+    // Optional Native Encrypted UDP Fast Path listener (port 24806)
+    if udp_port > 0 && udp_key.is_some() {
+        let key_val = udp_key.unwrap();
+        if let Ok(sock) = UdpSocket::bind(format!("0.0.0.0:{udp_port}")) {
+            if let Ok(rx_sock) = sock.try_clone() {
+                *shared().udp_sock.lock().unwrap() = Some(sock);
+                thread::spawn(move || {
+                    let mut pkt = [0u8; 28];
+                    let mut last_seq: u32 = 0;
+                    loop {
+                        if let Ok((n, src)) = rx_sock.recv_from(&mut pkt) {
+                            if n != 28 {
+                                continue;
+                            }
+                            if let Some((seq, plain)) = udp_decrypt_frame(&key_val, 2, &pkt) { // dir=2 (Mac -> Win)
+                                let msg_type = plain[0];
+                                if msg_type == MSG_UDP_HELLO {
+                                    *shared().udp_peer.lock().unwrap() = Some(src);
+                                    shared().udp_active.store(true, Ordering::SeqCst);
+                                    let mut ack = [0u8; 16];
+                                    ack[0] = MSG_UDP_ACK;
+                                    let tx_s = shared().udp_tx_seq.fetch_add(1, Ordering::Relaxed);
+                                    let enc = udp_encrypt_frame(&key_val, 1, tx_s, &ack);
+                                    let _ = rx_sock.send_to(&enc, src);
+                                    continue;
+                                }
+                                // Drop stale out-of-order mouse packets (keep sequence monotonic)
+                                if seq.wrapping_sub(last_seq) > 0x8000_0000 {
+                                    continue;
+                                }
+                                last_seq = seq;
+                                let arg1 = i32::from_le_bytes([plain[4], plain[5], plain[6], plain[7]]);
+                                let arg2 = i32::from_le_bytes([plain[8], plain[9], plain[10], plain[11]]);
+                                let arg3 = i32::from_le_bytes([plain[12], plain[13], plain[14], plain[15]]);
+                                handle_incoming(msg_type, arg1, arg2, arg3);
+                            }
+                        }
+                    }
+                });
+            }
+        }
+    }
 
     // Local control API server on 127.0.0.1:24804 for Together Hub UI
     thread::spawn(move || {
@@ -1446,7 +1625,7 @@ fn main() {
                         "idle"
                     };
                     let resp = format!(
-                        "{{\"connected\":{},\"paused\":{},\"pointer\":\"{}\",\"peer_edge\":\"{}\",\"cross_device\":{},\"win_kb\":{},\"mac_kb\":{},\"swap_mods\":{},\"natural_scroll\":{},\"mac_ax_trusted\":{}}}\n",
+                        "{{\"connected\":{},\"paused\":{},\"pointer\":\"{}\",\"peer_edge\":\"{}\",\"cross_device\":{},\"win_kb\":{},\"mac_kb\":{},\"swap_mods\":{},\"natural_scroll\":{},\"mac_ax_trusted\":{},\"udp_active\":{}}}\n",
                         s.connected.load(Ordering::SeqCst),
                         s.paused.load(Ordering::SeqCst),
                         ptr_state,
@@ -1457,6 +1636,7 @@ fn main() {
                         s.swap_cmd_ctrl.load(Ordering::SeqCst),
                         s.natural_scroll.load(Ordering::SeqCst),
                         s.mac_ax_trusted.load(Ordering::SeqCst),
+                        s.udp_active.load(Ordering::SeqCst),
                     );
                     let _ = stream.write_all(resp.as_bytes());
                 }

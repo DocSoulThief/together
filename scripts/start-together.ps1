@@ -64,11 +64,30 @@ if (-not $NoAudio -and (Test-Path $AudioRxExe)) {
     Start-Process -FilePath $AudioRxExe -ArgumentList "127.0.0.1:24801","127.0.0.1:24802","--no-tray"
 }
 
-# 4. Launch Windows P2P InputBridge
+# 4. Launch Windows P2P InputBridge (with ChaCha20 Encrypted UDP Fast Path on port 24806)
 if (-not (Test-Path $InputPeerExe)) {
     throw "win-input-peer.exe not found at $InputPeerExe. Run input-bridge\windows\build.ps1 first."
 }
-$winPeerArgs = @("--listen","127.0.0.1:24803","--peer-edge",$MacEdge,"--no-tray")
+$keyBytes = New-Object byte[] 32
+[System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($keyBytes)
+$udpKey = ($keyBytes | ForEach-Object { $_.ToString("x2") }) -join ""
+
+# Pick matching Windows IP for Mac UDP fast path (Ethernet 169.254.x.x when wired, LAN IP when on Wi-Fi)
+$winUdpIp = if ($sshTarget -eq $SshEthHost -and $winEthIp) {
+    $winEthIp
+} else {
+    (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        Where-Object {
+            $_.IPAddress -notlike "127.*" -and
+            $_.IPAddress -notlike "169.254.*" -and
+            $_.IPAddress -notlike "198.18.*" -and
+            $_.IPAddress -notlike "100.*" -and
+            $_.InterfaceAlias -notmatch "Meta|Clash|Tailscale|Loopback|vEthernet|WSL"
+        } |
+        Select-Object -First 1 -ExpandProperty IPAddress)
+}
+
+$winPeerArgs = @("--listen","127.0.0.1:24803","--peer-edge",$MacEdge,"--udp-port","24806","--udp-key",$udpKey,"--no-tray")
 if ($SwapCmdCtrl) { $winPeerArgs += "--swap-cmd-ctrl" }
 Start-Process -FilePath $InputPeerExe -ArgumentList $winPeerArgs -Verb RunAs
 Start-Sleep -Milliseconds 800
@@ -76,6 +95,7 @@ Start-Sleep -Milliseconds 800
 # 5. Launch macOS P2P InputBridge + AudioBridge
 $macPeerEdge = if ($MacEdge -eq "left") { "right" } else { "left" }
 $inputArgs = "--args --connect 127.0.0.1:24803 --peer-edge $macPeerEdge"
+if ($winUdpIp) { $inputArgs += " --udp-target ${winUdpIp}:24806 --udp-key $udpKey" }
 if ($SwapCmdCtrl) { $inputArgs += " --swap-cmd-ctrl" }
 
 $remoteCmd = "open -n -a /Applications/MacInputBridge.app $inputArgs"
