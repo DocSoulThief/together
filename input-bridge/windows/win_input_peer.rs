@@ -42,6 +42,7 @@ const CFG_WIN_KB_ROUTE: i32 = 3;
 const CFG_SWAP_MODS: i32 = 4;
 const CFG_NATURAL_SCROLL: i32 = 5;
 const CFG_PAUSED: i32 = 6;
+const CFG_MAC_AX_TRUSTED: i32 = 7;
 
 // Keyboard routing modes: 0=Follow Pointer, 1=Local Only, 2=Pin to Peer
 const KB_FOLLOW: u8 = 0;
@@ -376,6 +377,8 @@ struct Shared {
     mac_kb_route: AtomicU8,        // 0=Follow, 1=LocalOnly, 2=PinToWin (synced to Mac)
     swap_cmd_ctrl: AtomicBool,
     natural_scroll: AtomicBool,
+    mac_ax_trusted: AtomicBool,
+    raw_input_seen: AtomicBool,
     hwnd_ptr: Mutex<usize>,
     tx: Mutex<Option<TcpStream>>,
     held_remote_keys: Mutex<HashSet<u32>>,
@@ -838,6 +841,9 @@ fn handle_incoming(msg_type: u8, arg1: i32, arg2: i32, _arg3: i32) {
                         force_local();
                     }
                 }
+                CFG_MAC_AX_TRUSTED => {
+                    s.mac_ax_trusted.store(arg2 != 0, Ordering::SeqCst);
+                }
                 _ => {}
             }
             notify_tray_update();
@@ -924,7 +930,14 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, w_param: WPARAM, l_param: L
         let msg = w_param as UINT;
         match msg {
             WM_MOUSEMOVE => {
-                // Swallow cursor motion; Raw Input (WM_INPUT) delivers unclamped relative deltas!
+                // If Raw Input is active, WM_INPUT sends deltas; otherwise fallback to WH_MOUSE_LL deltas!
+                if !s.raw_input_seen.load(Ordering::Relaxed) {
+                    let dx = info.pt.x - s.park_x.load(Ordering::Relaxed);
+                    let dy = info.pt.y - s.park_y.load(Ordering::Relaxed);
+                    if dx != 0 || dy != 0 {
+                        send_packet(MSG_MOUSE_MOVE, dx, dy, 0);
+                    }
+                }
                 return 1;
             }
             WM_LBUTTONDOWN => {
@@ -972,6 +985,29 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, w_param: WPARAM, l_param: L
                 return 1;
             }
             _ => return 1,
+        }
+    }
+
+    // In LOCAL state: detect edge crossing directly in WH_MOUSE_LL (unclamped info.pt.x!)
+    if w_param as UINT == WM_MOUSEMOVE
+        && s.connected.load(Ordering::SeqCst)
+        && !s.paused.load(Ordering::SeqCst)
+        && s.last_transition.lock().unwrap().elapsed() >= Duration::from_millis(120)
+    {
+        let (vx, _vy, vw, _vh) = screen_bounds();
+        let hit = if s.peer_edge == EDGE_LEFT {
+            info.pt.x <= vx
+        } else {
+            info.pt.x >= vx + vw - 1
+        };
+        if hit {
+            let accum = s.edge_push_accum.fetch_add(1, Ordering::SeqCst) + 1;
+            if accum >= 2 {
+                enter_remote(info.pt.y);
+                return 1;
+            }
+        } else {
+            s.edge_push_accum.store(0, Ordering::SeqCst);
         }
     }
 
@@ -1040,18 +1076,22 @@ unsafe extern "system" fn kb_hook_proc(code: i32, w_param: WPARAM, l_param: LPAR
 }
 
 fn handle_raw_mouse(l_param: LPARAM) {
-    let mut raw: RAWINPUT_MOUSE = unsafe { zeroed() };
-    let mut size = size_of::<RAWINPUT_MOUSE>() as UINT;
+    let mut raw_buf = [0u64; 16]; // 128-byte aligned buffer for any RAWINPUT size
+    let mut size = (raw_buf.len() * size_of::<u64>()) as UINT;
     let res = unsafe {
         GetRawInputData(
             l_param as HANDLE,
             RID_INPUT,
-            &mut raw as *mut _ as *mut c_void,
+            raw_buf.as_mut_ptr() as *mut c_void,
             &mut size,
             size_of::<RAWINPUTHEADER>() as UINT,
         )
     };
-    if res == u32::MAX || raw.header.dw_type != RIM_TYPEMOUSE {
+    if res == u32::MAX || (size as usize) < size_of::<RAWINPUT_MOUSE>() {
+        return;
+    }
+    let raw = unsafe { &*(raw_buf.as_ptr() as *const RAWINPUT_MOUSE) };
+    if raw.header.dw_type != RIM_TYPEMOUSE {
         return;
     }
     // Ignore software-injected mouse events (hDevice == NULL)
@@ -1069,6 +1109,7 @@ fn handle_raw_mouse(l_param: LPARAM) {
     }
 
     let s = shared();
+    s.raw_input_seen.store(true, Ordering::Relaxed);
 
     // Instant Physical Reclaim if Mac was controlling Windows
     if s.receiving_remote.load(Ordering::SeqCst) {
@@ -1287,6 +1328,8 @@ fn main() {
         mac_kb_route: AtomicU8::new(KB_FOLLOW),
         swap_cmd_ctrl: AtomicBool::new(swap_mods),
         natural_scroll: AtomicBool::new(false),
+        mac_ax_trusted: AtomicBool::new(true),
+        raw_input_seen: AtomicBool::new(false),
         hwnd_ptr: Mutex::new(0),
         tx: Mutex::new(None),
         held_remote_keys: Mutex::new(HashSet::new()),
@@ -1366,7 +1409,7 @@ fn main() {
                         "idle"
                     };
                     let resp = format!(
-                        "{{\"connected\":{},\"paused\":{},\"pointer\":\"{}\",\"peer_edge\":\"{}\",\"cross_device\":{},\"win_kb\":{},\"mac_kb\":{},\"swap_mods\":{},\"natural_scroll\":{}}}\n",
+                        "{{\"connected\":{},\"paused\":{},\"pointer\":\"{}\",\"peer_edge\":\"{}\",\"cross_device\":{},\"win_kb\":{},\"mac_kb\":{},\"swap_mods\":{},\"natural_scroll\":{},\"mac_ax_trusted\":{}}}\n",
                         s.connected.load(Ordering::SeqCst),
                         s.paused.load(Ordering::SeqCst),
                         ptr_state,
@@ -1376,6 +1419,7 @@ fn main() {
                         s.mac_kb_route.load(Ordering::SeqCst),
                         s.swap_cmd_ctrl.load(Ordering::SeqCst),
                         s.natural_scroll.load(Ordering::SeqCst),
+                        s.mac_ax_trusted.load(Ordering::SeqCst),
                     );
                     let _ = stream.write_all(resp.as_bytes());
                 }

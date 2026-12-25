@@ -11,8 +11,11 @@ use std::env;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -56,6 +59,7 @@ fn json_escape(s: &str) -> String {
 fn measure_ssh_rtt(target: &str) -> Option<i64> {
     let t0 = Instant::now();
     let status = Command::new("ssh")
+        .creation_flags(CREATE_NO_WINDOW)
         .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=2", target, "exit"])
         .status()
         .ok()?;
@@ -101,6 +105,7 @@ fn run_start_script(state: &Arc<Mutex<HubState>>, mac_edge: &str) {
     let st_bg = state.clone();
     thread::spawn(move || {
         let mut cmd = Command::new("powershell");
+        cmd.creation_flags(CREATE_NO_WINDOW);
         cmd.args(["-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"]);
         cmd.arg(&script);
         if script.file_name().and_then(|s| s.to_str()) == Some("start-together.ps1") {
@@ -128,6 +133,7 @@ fn run_stop_script(state: &Arc<Mutex<HubState>>) {
     let st_bg = state.clone();
     thread::spawn(move || {
         let _ = Command::new("powershell")
+            .creation_flags(CREATE_NO_WINDOW)
             .args(["-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"])
             .arg(&script)
             .status();

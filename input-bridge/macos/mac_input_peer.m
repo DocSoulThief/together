@@ -41,6 +41,7 @@
 #define CFG_SWAP_MODS       4
 #define CFG_NATURAL_SCROLL  5
 #define CFG_PAUSED          6
+#define CFG_MAC_AX_TRUSTED  7
 
 #define KB_FOLLOW 0
 #define KB_LOCAL  1
@@ -606,6 +607,7 @@ static void *net_thread(void *arg) {
         g_sock = fd;
         pthread_mutex_unlock(&g_tx_mutex);
         atomic_store(&g_connected, true);
+        send_packet(MSG_CONFIG, CFG_MAC_AX_TRUSTED, AXIsProcessTrusted() ? 1 : 0, 0);
         update_menu_bar_ui();
 
         uint8_t buf[16];
@@ -885,6 +887,39 @@ static void update_menu_bar_ui(void) {
     });
 }
 
+static bool try_install_event_tap(void) {
+    if (g_event_tap) return true;
+    CGEventMask mask =
+        CGEventMaskBit(kCGEventMouseMoved) |
+        CGEventMaskBit(kCGEventLeftMouseDown) | CGEventMaskBit(kCGEventLeftMouseUp) |
+        CGEventMaskBit(kCGEventRightMouseDown) | CGEventMaskBit(kCGEventRightMouseUp) |
+        CGEventMaskBit(kCGEventOtherMouseDown) | CGEventMaskBit(kCGEventOtherMouseUp) |
+        CGEventMaskBit(kCGEventLeftMouseDragged) | CGEventMaskBit(kCGEventRightMouseDragged) |
+        CGEventMaskBit(kCGEventOtherMouseDragged) |
+        CGEventMaskBit(kCGEventScrollWheel) |
+        CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventKeyUp) |
+        CGEventMaskBit(kCGEventFlagsChanged);
+
+    g_event_tap = CGEventTapCreate(
+        kCGHIDEventTap,
+        kCGHeadInsertEventTap,
+        kCGEventTapOptionDefault,
+        mask,
+        event_tap_cb,
+        NULL
+    );
+
+    if (g_event_tap) {
+        CFRunLoopSourceRef src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, g_event_tap, 0);
+        CFRunLoopAddSource(CFRunLoopGetMain(), src, kCFRunLoopCommonModes);
+        CGEventTapEnable(g_event_tap, true);
+        CFRelease(src);
+        send_packet(MSG_CONFIG, CFG_MAC_AX_TRUSTED, 1, 0);
+        return true;
+    }
+    return false;
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         for (int i = 1; i < argc; i++) {
@@ -946,35 +981,19 @@ int main(int argc, const char *argv[]) {
         [menu addItem:quitItem];
         g_status_item.menu = menu;
 
-        // Install CGEventTap
-        CGEventMask mask =
-            CGEventMaskBit(kCGEventMouseMoved) |
-            CGEventMaskBit(kCGEventLeftMouseDown) | CGEventMaskBit(kCGEventLeftMouseUp) |
-            CGEventMaskBit(kCGEventRightMouseDown) | CGEventMaskBit(kCGEventRightMouseUp) |
-            CGEventMaskBit(kCGEventOtherMouseDown) | CGEventMaskBit(kCGEventOtherMouseUp) |
-            CGEventMaskBit(kCGEventLeftMouseDragged) | CGEventMaskBit(kCGEventRightMouseDragged) |
-            CGEventMaskBit(kCGEventOtherMouseDragged) |
-            CGEventMaskBit(kCGEventScrollWheel) |
-            CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventKeyUp) |
-            CGEventMaskBit(kCGEventFlagsChanged);
-
-        g_event_tap = CGEventTapCreate(
-            kCGHIDEventTap,
-            kCGHeadInsertEventTap,
-            kCGEventTapOptionDefault,
-            mask,
-            event_tap_cb,
-            NULL
-        );
-
-        if (g_event_tap) {
-            CFRunLoopSourceRef src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, g_event_tap, 0);
-            CFRunLoopAddSource(CFRunLoopGetCurrent(), src, kCFRunLoopCommonModes);
-            CGEventTapEnable(g_event_tap, true);
-            CFRelease(src);
-        } else {
-            fprintf(stderr, "MacInputBridge: CGEventTapCreate failed — grant Accessibility permission and relaunch.\n");
-        }
+        // Install CGEventTap (and auto-retry every 2s until Accessibility permission is granted)
+        try_install_event_tap();
+        [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer * _Nonnull timer) {
+            (void)timer;
+            bool trusted = AXIsProcessTrusted();
+            if (trusted && !g_event_tap) {
+                try_install_event_tap();
+                update_menu_bar_ui();
+            }
+            if (atomic_load(&g_connected)) {
+                send_packet(MSG_CONFIG, CFG_MAC_AX_TRUSTED, trusted ? 1 : 0, 0);
+            }
+        }];
 
         // Start network thread
         pthread_t tid;

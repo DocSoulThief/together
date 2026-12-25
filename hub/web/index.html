@@ -203,6 +203,11 @@
     </div>
   </div>
 
+  <!-- Mac Accessibility Warning Banner (auto-shown if needed) -->
+  <div id="axBanner" style="display:none;background:rgba(251,191,36,0.12);border:1px solid rgba(251,191,36,0.45);color:#fde68a;padding:11px 16px;border-radius:12px;font-size:13px;font-weight:600">
+    ⚠️ Mac 尚未授予辅助功能权限：请在 Mac「系统设置 → 隐私与安全性 → 辅助功能」中打开 <strong>MacInputBridge</strong> 开关（打开后 2 秒内自动生效，无需重启）。
+  </div>
+
   <!-- Visual Dual-Screen Topology -->
   <div class="stage">
     <div id="macCard" class="device-card">
@@ -418,6 +423,10 @@ async function refreshStatus() {
 
     // Input state
     const inp = d.input || {};
+    const axBanner = document.getElementById('axBanner');
+    if (axBanner) {
+      axBanner.style.display = (inp.connected && inp.mac_ax_trusted === false) ? 'block' : 'none';
+    }
     const inpPill = document.getElementById('inputStatusPill');
     inpPill.className = 'pill ' + (inp.connected ? 'ok' : (d.input_running ? 'warn' : ''));
     inpPill.innerHTML = `<span class="dot"></span>${inp.connected ? '双向已连接' : (d.input_running ? '等待 Mac 连接' : '未启动')}`;
