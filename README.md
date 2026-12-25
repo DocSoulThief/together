@@ -4,12 +4,16 @@
 
 ## 核心特性
 
-- **零驱动 Mac → Windows 无损音频桥（`audio-bridge/`）**
-  - **Mac 端（`MacAudioBridge`）**：基于 macOS 14.2+ 原生 `CoreAudio Process Tap`（`CATapDescription`），**无需安装 BlackHole 等虚拟声卡驱动、无需重启**。
-  - **默认保留 Mac 本地输出（`CATapUnmuted`）**：支持 Mac（蓝牙耳机 / 内置扬声器）与 Windows 耳机**同时播放声音**；如需仅在 Windows 听声，可独立传入 `--mute-local` 或运行时发送 `SIGUSR1` 热切换。
-  - **严格按连接生命周期管理**：Windows 未连接时不创建任何音频 Tap；断开瞬间自动销毁 Tap，100% 恢复 Mac 本地音频路由。
-  - **蓝牙/多设备自适应**：监听 `kAudioHardwarePropertyDefaultOutputDevice` 切换事件，内置 44.1kHz ↔ 48kHz 线性重采样。
-  - **Windows 端（`win_audio_rx.rs`）**：零外部依赖纯 Rust 原生 `winmm` 播放器，单文件编译仅 ~160 KB，直接输出到 Windows 默认耳机/音箱。
+- **零驱动 Mac → Windows 无损音频桥（`audio-bridge/` v2.0）**
+  - **双端原生托盘 / 菜单栏实时切换**：
+    - **Windows 右下角系统托盘** 与 **macOS 右上角菜单栏（`🔊`）** 均支持实时切换：
+      1. **声音播放位置**：`Mac + Windows 同时播放`（默认）/ `仅 Windows 播放（静音 Mac）` / `仅 Mac 本地播放（暂停转发）`；
+      2. **Windows 播放设备**：实时枚举并热切换 Windows 任意耳机/音箱（无需断连）；
+      3. **Mac 播放设备**：实时枚举并切换 Mac 系统默认输出设备（蓝牙耳机 / 内置扬声器 / USB 声卡）；
+    - 双端状态通过独立控制信道（`24802`）双向实时同步，在任意一台电脑上切换，另一台立刻生效。
+  - **严格按连接生命周期管理**：Windows 未连接或切至“仅 Mac 本地播放”时不创建任何音频 Tap；断开瞬间自动销毁 Tap，100% 恢复 Mac 本地音频路由。
+  - **蓝牙/多设备自适应**：监听 `kAudioHardwarePropertyDefaultOutputDevice` 与热插拔事件，内置 44.1kHz ↔ 48kHz 线性重采样。
+  - **Windows 端（`win_audio_rx.rs`）**：零外部依赖纯 Rust 原生 `winmm` + Win32 托盘，单文件编译仅 ~220 KB。
 - **跨屏键鼠 + 剪贴板整合（`scripts/` + `configs/`）**
   - 结合开源 [Deskflow](https://github.com/deskflow/deskflow)（按需从官方 Release 获取），提供开箱即用的配置模板与一键启动/停止脚本。
   - **双独立 SSH 反向隧道分流**：`24800`（`IPQoS=lowdelay`，键鼠专用）与 `24801`（音频专用）彻底隔离，避免持续音频流造成鼠标延迟；同时原生绕过 macOS 局域网隐私限制与 Windows TUN/VPN 路由冲突。

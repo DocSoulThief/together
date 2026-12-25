@@ -12,6 +12,7 @@ param(
     [string]$AudioRxExe = "$PSScriptRoot\..\audio-bridge\windows\win-audio-rx.exe",
     [int]$DeskflowPort = 24800,
     [int]$AudioPort = 24801,
+    [int]$AudioCtrlPort = 24802,
     [switch]$MuteMacLocal,
     [switch]$NoAudio,
     [switch]$NoElevate
@@ -71,7 +72,8 @@ Stop-Process -Name "win-audio-rx" -Force -ErrorAction SilentlyContinue
 Get-CimInstance Win32_Process -Filter "Name='ssh.exe'" |
     Where-Object {
         $_.CommandLine -like "*${DeskflowPort}:127.0.0.1:${DeskflowPort}*" -or
-        $_.CommandLine -like "*${AudioPort}:127.0.0.1:${AudioPort}*"
+        $_.CommandLine -like "*${AudioPort}:127.0.0.1:${AudioPort}*" -or
+        $_.CommandLine -like "*${AudioCtrlPort}:127.0.0.1:${AudioCtrlPort}*"
     } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Start-Sleep -Milliseconds 400
@@ -83,9 +85,9 @@ Start-Process -FilePath "ssh.exe" `
 
 if (-not $NoAudio -and (Test-Path $AudioRxExe)) {
     Start-Process -FilePath "ssh.exe" `
-        -ArgumentList "-N","-o","ExitOnForwardFailure=yes","-o","ServerAliveInterval=30","-R","${AudioPort}:127.0.0.1:${AudioPort}",$sshTarget `
+        -ArgumentList "-N","-o","ExitOnForwardFailure=yes","-o","ServerAliveInterval=30","-R","${AudioPort}:127.0.0.1:${AudioPort}","-R","${AudioCtrlPort}:127.0.0.1:${AudioCtrlPort}",$sshTarget `
         -WindowStyle Hidden
-    Start-Process -FilePath $AudioRxExe -ArgumentList "127.0.0.1:$AudioPort" -WindowStyle Hidden
+    Start-Process -FilePath $AudioRxExe -ArgumentList "127.0.0.1:$AudioPort","127.0.0.1:$AudioCtrlPort"
 }
 
 # 5. Start Windows Deskflow Server (elevated by default so parked center cursor hides cleanly on Win11)

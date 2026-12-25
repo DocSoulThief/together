@@ -11,7 +11,7 @@ mkdir -p "$APP_PATH/Contents/MacOS"
 
 clang -O2 -Wall -Wextra -fobjc-arc -mmacosx-version-min=14.2 \
   "$SCRIPT_DIR/mac_audio_tx.m" \
-  -framework Foundation -framework CoreAudio -framework AudioToolbox \
+  -framework Cocoa -framework Foundation -framework CoreAudio -framework AudioToolbox \
   -o "$APP_PATH/Contents/MacOS/MacAudioBridge"
 
 cat <<'EOF' > "$APP_PATH/Contents/Info.plist"
