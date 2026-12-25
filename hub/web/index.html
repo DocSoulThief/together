@@ -478,10 +478,12 @@ async function refreshStatus() {
     lp.className = 'pill';
     if (d.link.target === 'mac-eth') {
       lp.classList.add('ok');
-      lt.textContent = `千兆网线直连 · ${d.link.rtt_ms >= 0 ? d.link.rtt_ms + 'ms' : 'OK'}`;
+      const rttTxt = d.link.rtt_ms === 0 ? '<1ms' : (d.link.rtt_ms > 0 ? d.link.rtt_ms + 'ms' : 'OK');
+      lt.textContent = `千兆网线直连 · ${rttTxt}`;
     } else if (d.link.target === 'mac') {
       lp.classList.add('warn');
-      lt.textContent = `Wi-Fi 互联 · ${d.link.rtt_ms >= 0 ? d.link.rtt_ms + 'ms' : 'OK'}`;
+      const rttTxt = d.link.rtt_ms === 0 ? '<1ms' : (d.link.rtt_ms > 0 ? d.link.rtt_ms + 'ms' : 'OK');
+      lt.textContent = `Wi-Fi 互联 · ${rttTxt}`;
     } else if (d.link.target === 'checking') {
       lt.textContent = '检测通道中...';
     } else {

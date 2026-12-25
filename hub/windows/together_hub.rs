@@ -19,7 +19,7 @@ use std::process::Command;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const INDEX_HTML_FALLBACK: &str = include_str!("../web/index.html");
 
@@ -57,34 +57,91 @@ fn json_escape(s: &str) -> String {
     out
 }
 
-fn measure_ssh_rtt(target: &str) -> Option<i64> {
-    let t0 = Instant::now();
-    let status = Command::new("ssh")
-        .creation_flags(CREATE_NO_WINDOW)
-        .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=2", target, "exit"])
-        .status()
-        .ok()?;
-    if status.success() {
-        Some(t0.elapsed().as_millis() as i64)
-    } else {
-        None
+fn read_ssh_host_info(alias: &str) -> (Option<String>, Option<String>) {
+    let profile = match env::var("USERPROFILE") {
+        Ok(p) => p,
+        Err(_) => return (None, None),
+    };
+    let path = PathBuf::from(profile).join(".ssh").join("config");
+    let text = match fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(_) => return (None, None),
+    };
+    let mut in_block = false;
+    let mut host = None;
+    let mut bind = None;
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        let key = parts.next().unwrap_or("");
+        let val = parts.next().unwrap_or("");
+        if key.eq_ignore_ascii_case("Host") {
+            in_block = val == alias;
+        } else if in_block {
+            if key.eq_ignore_ascii_case("HostName") {
+                host = Some(val.to_string());
+            } else if key.eq_ignore_ascii_case("BindAddress") {
+                bind = Some(val.to_string());
+            }
+        }
     }
+    (host, bind)
+}
+
+fn measure_ping_rtt(host: &str, bind: Option<&str>) -> Option<i64> {
+    let mut cmd = Command::new("ping");
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd.args(["-n", "1", "-w", "400"]);
+    if let Some(b) = bind {
+        cmd.args(["-S", b]);
+    }
+    cmd.arg(host);
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let s = String::from_utf8_lossy(&out.stdout);
+    // Match both English ("time<1ms", "time=2ms") and Chinese ("时间<1ms", "时间=2ms")
+    if s.contains("<1ms") {
+        return Some(0);
+    }
+    for marker in ["time=", "时间="] {
+        if let Some(idx) = s.find(marker) {
+            let rest = &s[idx + marker.len()..];
+            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Ok(ms) = digits.parse::<i64>() {
+                return Some(ms);
+            }
+        }
+    }
+    Some(1)
 }
 
 fn probe_link(state: &Arc<Mutex<HubState>>) {
-    if let Some(ms) = measure_ssh_rtt("mac-eth") {
-        let mut st = state.lock().unwrap();
-        st.link_target = "mac-eth".to_string();
-        st.link_rtt_ms = ms;
-    } else if let Some(ms) = measure_ssh_rtt("mac") {
-        let mut st = state.lock().unwrap();
-        st.link_target = "mac".to_string();
-        st.link_rtt_ms = ms;
-    } else {
-        let mut st = state.lock().unwrap();
-        st.link_target = "offline".to_string();
-        st.link_rtt_ms = -1;
+    let (eth_host, eth_bind) = read_ssh_host_info("mac-eth");
+    if let Some(h) = eth_host {
+        if let Some(ms) = measure_ping_rtt(&h, eth_bind.as_deref()) {
+            let mut st = state.lock().unwrap();
+            st.link_target = "mac-eth".to_string();
+            st.link_rtt_ms = ms;
+            return;
+        }
     }
+    let (wifi_host, wifi_bind) = read_ssh_host_info("mac");
+    if let Some(h) = wifi_host {
+        if let Some(ms) = measure_ping_rtt(&h, wifi_bind.as_deref()) {
+            let mut st = state.lock().unwrap();
+            st.link_target = "mac".to_string();
+            st.link_rtt_ms = ms;
+            return;
+        }
+    }
+    let mut st = state.lock().unwrap();
+    st.link_target = "offline".to_string();
+    st.link_rtt_ms = -1;
 }
 
 fn run_start_script(state: &Arc<Mutex<HubState>>, mac_edge: &str) {
