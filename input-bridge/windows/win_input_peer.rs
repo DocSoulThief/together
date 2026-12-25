@@ -34,6 +34,20 @@ const MSG_MOUSE_WHEEL: u8 = 6;
 const MSG_KEY: u8 = 7;
 const MSG_PING: u8 = 8;
 const MSG_PONG: u8 = 9;
+const MSG_CONFIG: u8 = 11;
+
+const CFG_CROSS_DEVICE: i32 = 1;
+const CFG_MAC_KB_ROUTE: i32 = 2;
+const CFG_WIN_KB_ROUTE: i32 = 3;
+const CFG_SWAP_MODS: i32 = 4;
+const CFG_NATURAL_SCROLL: i32 = 5;
+const CFG_PAUSED: i32 = 6;
+
+// Keyboard routing modes: 0=Follow Pointer, 1=Local Only, 2=Pin to Peer
+const KB_FOLLOW: u8 = 0;
+#[allow(dead_code)]
+const KB_LOCAL: u8 = 1;
+const KB_PEER: u8 = 2;
 
 const EDGE_LEFT: i32 = 0;
 const EDGE_RIGHT: i32 = 1;
@@ -357,7 +371,11 @@ struct Shared {
     connected: AtomicBool,
     paused: AtomicBool,
     receiving_remote: AtomicBool,
+    cross_device_mode: AtomicBool, // true = local keyboard does NOT kick remote pointer
+    win_kb_route: AtomicU8,        // 0=Follow, 1=LocalOnly, 2=PinToMac
+    mac_kb_route: AtomicU8,        // 0=Follow, 1=LocalOnly, 2=PinToWin (synced to Mac)
     swap_cmd_ctrl: AtomicBool,
+    natural_scroll: AtomicBool,
     hwnd_ptr: Mutex<usize>,
     tx: Mutex<Option<TcpStream>>,
     held_remote_keys: Mutex<HashSet<u32>>,
@@ -795,7 +813,7 @@ fn handle_incoming(msg_type: u8, arg1: i32, arg2: i32, _arg3: i32) {
             }
         }
         MSG_KEY => {
-            if s.receiving_remote.load(Ordering::SeqCst) {
+            if !s.paused.load(Ordering::SeqCst) {
                 if let Some(vk) = hid_to_vk(arg1 as u32) {
                     let pressed = arg2 != 0;
                     if pressed {
@@ -806,6 +824,23 @@ fn handle_incoming(msg_type: u8, arg1: i32, arg2: i32, _arg3: i32) {
                     inject_vk(vk, pressed);
                 }
             }
+        }
+        MSG_CONFIG => {
+            match arg1 {
+                CFG_CROSS_DEVICE => s.cross_device_mode.store(arg2 != 0, Ordering::SeqCst),
+                CFG_MAC_KB_ROUTE => s.mac_kb_route.store((arg2 & 3) as u8, Ordering::SeqCst),
+                CFG_WIN_KB_ROUTE => s.win_kb_route.store((arg2 & 3) as u8, Ordering::SeqCst),
+                CFG_SWAP_MODS => s.swap_cmd_ctrl.store(arg2 != 0, Ordering::SeqCst),
+                CFG_NATURAL_SCROLL => s.natural_scroll.store(arg2 != 0, Ordering::SeqCst),
+                CFG_PAUSED => {
+                    s.paused.store(arg2 != 0, Ordering::SeqCst);
+                    if arg2 != 0 {
+                        force_local();
+                    }
+                }
+                _ => {}
+            }
+            notify_tray_update();
         }
         MSG_PING => {
             send_packet(MSG_PONG, 0, 0, 0);
@@ -828,6 +863,11 @@ fn run_tcp_session(mut stream: TcpStream) {
         *guard = Some(writer);
     }
     shared().connected.store(true, Ordering::SeqCst);
+    // Sync current cross-device config to Mac upon connect
+    send_packet(MSG_CONFIG, CFG_CROSS_DEVICE, if shared().cross_device_mode.load(Ordering::SeqCst) { 1 } else { 0 }, 0);
+    send_packet(MSG_CONFIG, CFG_MAC_KB_ROUTE, shared().mac_kb_route.load(Ordering::SeqCst) as i32, 0);
+    send_packet(MSG_CONFIG, CFG_SWAP_MODS, if shared().swap_cmd_ctrl.load(Ordering::SeqCst) { 1 } else { 0 }, 0);
+    send_packet(MSG_CONFIG, CFG_NATURAL_SCROLL, if shared().natural_scroll.load(Ordering::SeqCst) { 1 } else { 0 }, 0);
     notify_tray_update();
 
     let mut buf = [0u8; 16];
@@ -949,31 +989,30 @@ unsafe extern "system" fn kb_hook_proc(code: i32, w_param: WPARAM, l_param: LPAR
     }
 
     let s = shared();
+    let msg = w_param as UINT;
+    let pressed = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+    let released = msg == WM_KEYUP || msg == WM_SYSKEYUP;
 
-    // Instant Physical Reclaim on local physical keypress
-    if s.receiving_remote.load(Ordering::SeqCst) {
-        s.receiving_remote.store(false, Ordering::SeqCst);
-        release_all_local_injected_keys();
-        send_packet(MSG_RECLAIM, 0, 0, 0);
-        notify_tray_update();
-        return CallNextHookEx(null_mut(), code, w_param, l_param);
+    // Emergency escape: Ctrl + Alt + Esc -> immediately return local & reset pinned keyboard
+    if pressed && info.vk_code == 0x1B {
+        let ctrl = (GetAsyncKeyState(0x11) as u16 & 0x8000) != 0;
+        let alt = (GetAsyncKeyState(0x12) as u16 & 0x8000) != 0;
+        if ctrl && alt {
+            s.win_kb_route.store(KB_FOLLOW, Ordering::SeqCst);
+            s.mac_kb_route.store(KB_FOLLOW, Ordering::SeqCst);
+            send_packet(MSG_CONFIG, CFG_MAC_KB_ROUTE, KB_FOLLOW as i32, 0);
+            force_local();
+            notify_tray_update();
+            return 1;
+        }
     }
 
-    if s.state.load(Ordering::SeqCst) == STATE_REMOTE {
-        let msg = w_param as UINT;
-        let pressed = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
-        let released = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+    let kb_route = s.win_kb_route.load(Ordering::SeqCst);
+    let send_to_peer = s.connected.load(Ordering::SeqCst)
+        && !s.paused.load(Ordering::SeqCst)
+        && (kb_route == KB_PEER || (kb_route == KB_FOLLOW && s.state.load(Ordering::SeqCst) == STATE_REMOTE));
 
-        // Emergency escape: Ctrl + Alt + Esc -> immediately return local
-        if pressed && info.vk_code == 0x1B {
-            let ctrl = (GetAsyncKeyState(0x11) as u16 & 0x8000) != 0;
-            let alt = (GetAsyncKeyState(0x12) as u16 & 0x8000) != 0;
-            if ctrl && alt {
-                force_local();
-                return 1;
-            }
-        }
-
+    if send_to_peer {
         if pressed || released {
             let extended = (info.flags & LLKHF_EXTENDED) != 0;
             if let Some(hid) = vk_to_hid(info.vk_code, extended) {
@@ -986,6 +1025,15 @@ unsafe extern "system" fn kb_hook_proc(code: i32, w_param: WPARAM, l_param: LPAR
             }
         }
         return 1;
+    }
+
+    // If Cross-Device Mode is OFF, local keyboard press reclaims remote pointer;
+    // when Cross-Device Mode is ON (default), local keyboard types locally WITHOUT kicking Mac's pointer!
+    if !s.cross_device_mode.load(Ordering::SeqCst) && s.receiving_remote.load(Ordering::SeqCst) {
+        s.receiving_remote.store(false, Ordering::SeqCst);
+        release_all_local_injected_keys();
+        send_packet(MSG_RECLAIM, 0, 0, 0);
+        notify_tray_update();
     }
 
     CallNextHookEx(null_mut(), code, w_param, l_param)
@@ -1234,7 +1282,11 @@ fn main() {
         connected: AtomicBool::new(false),
         paused: AtomicBool::new(false),
         receiving_remote: AtomicBool::new(false),
+        cross_device_mode: AtomicBool::new(true),
+        win_kb_route: AtomicU8::new(KB_FOLLOW),
+        mac_kb_route: AtomicU8::new(KB_FOLLOW),
         swap_cmd_ctrl: AtomicBool::new(swap_mods),
+        natural_scroll: AtomicBool::new(false),
         hwnd_ptr: Mutex::new(0),
         tx: Mutex::new(None),
         held_remote_keys: Mutex::new(HashSet::new()),
@@ -1258,6 +1310,75 @@ fn main() {
         for conn in listener.incoming() {
             if let Ok(stream) = conn {
                 run_tcp_session(stream);
+            }
+        }
+    });
+
+    // Local control API server on 127.0.0.1:24804 for Together Hub UI
+    thread::spawn(move || {
+        let listener = match TcpListener::bind("127.0.0.1:24804") {
+            Ok(l) => l,
+            Err(_) => return,
+        };
+        for conn in listener.incoming() {
+            if let Ok(mut stream) = conn {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buf = [0u8; 512];
+                if let Ok(n) = stream.read(&mut buf) {
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let s = shared();
+                    for line in req.lines() {
+                        let line = line.trim();
+                        if let Some(val) = line.strip_prefix("SET cross_device=") {
+                            let b = val == "1" || val == "true";
+                            s.cross_device_mode.store(b, Ordering::SeqCst);
+                            send_packet(MSG_CONFIG, CFG_CROSS_DEVICE, if b { 1 } else { 0 }, 0);
+                        } else if let Some(val) = line.strip_prefix("SET win_kb=") {
+                            let v: u8 = val.parse().unwrap_or(0).min(2);
+                            s.win_kb_route.store(v, Ordering::SeqCst);
+                        } else if let Some(val) = line.strip_prefix("SET mac_kb=") {
+                            let v: u8 = val.parse().unwrap_or(0).min(2);
+                            s.mac_kb_route.store(v, Ordering::SeqCst);
+                            send_packet(MSG_CONFIG, CFG_MAC_KB_ROUTE, v as i32, 0);
+                        } else if let Some(val) = line.strip_prefix("SET swap_mods=") {
+                            let b = val == "1" || val == "true";
+                            s.swap_cmd_ctrl.store(b, Ordering::SeqCst);
+                            send_packet(MSG_CONFIG, CFG_SWAP_MODS, if b { 1 } else { 0 }, 0);
+                        } else if let Some(val) = line.strip_prefix("SET natural_scroll=") {
+                            let b = val == "1" || val == "true";
+                            s.natural_scroll.store(b, Ordering::SeqCst);
+                            send_packet(MSG_CONFIG, CFG_NATURAL_SCROLL, if b { 1 } else { 0 }, 0);
+                        } else if let Some(val) = line.strip_prefix("SET paused=") {
+                            let b = val == "1" || val == "true";
+                            s.paused.store(b, Ordering::SeqCst);
+                            if b {
+                                force_local();
+                            }
+                            send_packet(MSG_CONFIG, CFG_PAUSED, if b { 1 } else { 0 }, 0);
+                        }
+                    }
+                    notify_tray_update();
+                    let ptr_state = if s.state.load(Ordering::SeqCst) == STATE_REMOTE {
+                        "win_to_mac"
+                    } else if s.receiving_remote.load(Ordering::SeqCst) {
+                        "mac_to_win"
+                    } else {
+                        "idle"
+                    };
+                    let resp = format!(
+                        "{{\"connected\":{},\"paused\":{},\"pointer\":\"{}\",\"peer_edge\":\"{}\",\"cross_device\":{},\"win_kb\":{},\"mac_kb\":{},\"swap_mods\":{},\"natural_scroll\":{}}}\n",
+                        s.connected.load(Ordering::SeqCst),
+                        s.paused.load(Ordering::SeqCst),
+                        ptr_state,
+                        if s.peer_edge == EDGE_LEFT { "left" } else { "right" },
+                        s.cross_device_mode.load(Ordering::SeqCst),
+                        s.win_kb_route.load(Ordering::SeqCst),
+                        s.mac_kb_route.load(Ordering::SeqCst),
+                        s.swap_cmd_ctrl.load(Ordering::SeqCst),
+                        s.natural_scroll.load(Ordering::SeqCst),
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                }
             }
         }
     });

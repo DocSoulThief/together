@@ -582,6 +582,88 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w_param: WPARAM, l_param: LPAR
     }
 }
 
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 8);
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => {}
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn run_hub_api_server(addr: String, state: Arc<Mutex<BridgeState>>) {
+    let Ok(listener) = TcpListener::bind(&addr) else { return; };
+    for conn in listener.incoming() {
+        let Ok(mut stream) = conn else { continue; };
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+        let mut buf = [0u8; 512];
+        if let Ok(n) = stream.read(&mut buf) {
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let mut st = state.lock().unwrap();
+            for line in req.lines() {
+                let line = line.trim();
+                if let Some(m) = line.strip_prefix("SET mode=") {
+                    if matches!(m, "both" | "win" | "mac") {
+                        st.route_mode = m.to_string();
+                        send_ctrl_line(&mut st, &format!("MODE {m}"));
+                    }
+                } else if let Some(v) = line.strip_prefix("SET win_dev=") {
+                    if let Ok(id_i64) = v.parse::<i64>() {
+                        st.selected_win_dev = if id_i64 < 0 { WAVE_MAPPER } else { id_i64 as u32 };
+                        st.win_dev_dirty = true;
+                        send_ctrl_line(&mut st, &format!("WIN_SEL {id_i64}"));
+                    }
+                } else if let Some(v) = line.strip_prefix("SET mac_dev=") {
+                    if let Ok(id) = v.parse::<u32>() {
+                        for d in &mut st.mac_devices {
+                            d.is_default = d.id == id;
+                        }
+                        send_ctrl_line(&mut st, &format!("SET_MAC_DEV {id}"));
+                    }
+                }
+            }
+            let win_devs = enumerate_win_devices();
+            let win_sel_i64: i64 = if st.selected_win_dev == WAVE_MAPPER { -1 } else { st.selected_win_dev as i64 };
+            let win_devs_json: Vec<String> = win_devs
+                .into_iter()
+                .map(|(id, name)| {
+                    let id_i64: i64 = if id == WAVE_MAPPER { -1 } else { id as i64 };
+                    format!("{{\"id\":{id_i64},\"name\":\"{}\"}}", json_escape(&name))
+                })
+                .collect();
+            let mac_devs_json: Vec<String> = st
+                .mac_devices
+                .iter()
+                .map(|d| {
+                    format!(
+                        "{{\"id\":{},\"name\":\"{}\",\"is_default\":{}}}",
+                        d.id,
+                        json_escape(&d.name),
+                        d.is_default
+                    )
+                })
+                .collect();
+            let resp = format!(
+                "{{\"connected\":{},\"mode\":\"{}\",\"win_sel\":{},\"win_devs\":[{}],\"mac_devs\":[{}]}}\n",
+                st.mac_connected,
+                json_escape(&st.route_mode),
+                win_sel_i64,
+                win_devs_json.join(","),
+                mac_devs_json.join(",")
+            );
+            drop(st);
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    }
+}
+
 fn main() {
     let audio_addr = std::env::args().nth(1).unwrap_or_else(|| "127.0.0.1:24801".to_string());
     let ctrl_addr = std::env::args().nth(2).unwrap_or_else(|| "127.0.0.1:24802".to_string());
@@ -601,6 +683,9 @@ fn main() {
 
     let st_ctrl = state.clone();
     thread::spawn(move || run_control_server(ctrl_addr, st_ctrl));
+
+    let st_hub = state.clone();
+    thread::spawn(move || run_hub_api_server("127.0.0.1:24805".to_string(), st_hub));
 
     unsafe {
         let hinst = GetModuleHandleW(ptr::null());

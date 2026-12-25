@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Together — 跨设备协同中枢</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --surface: #121722;
+    --surface-2: #182030;
+    --border: rgba(255, 255, 255, 0.08);
+    --border-hi: rgba(99, 179, 237, 0.45);
+    --text: #eef2f8;
+    --muted: #8b97ad;
+    --accent: #4f8cff;
+    --accent-2: #34d399;
+    --warn: #fbbf24;
+    --danger: #f87171;
+    --radius: 16px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: radial-gradient(circle at 15% 0%, #152238 0%, var(--bg) 52%);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 20px 24px 28px;
+    user-select: none;
+  }
+  .wrap { max-width: 1060px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+
+  /* Header */
+  .header {
+    display: flex; align-items: center; justify-content: space-between;
+    background: rgba(18, 23, 34, 0.85); backdrop-filter: blur(14px);
+    border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 14px 20px;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .logo {
+    width: 38px; height: 38px; border-radius: 11px;
+    background: linear-gradient(135deg, #4f8cff, #7c5cff);
+    display: grid; place-items: center; font-size: 19px; font-weight: 700;
+    box-shadow: 0 6px 20px rgba(79, 140, 255, 0.35);
+  }
+  .brand h1 { font-size: 18px; font-weight: 700; letter-spacing: 0.2px; }
+  .brand p { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .header-right { display: flex; align-items: center; gap: 10px; }
+
+  .pill {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    background: var(--surface-2); border: 1px solid var(--border); color: var(--muted);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .pill.ok { color: var(--accent-2); border-color: rgba(52, 211, 153, 0.35); background: rgba(52, 211, 153, 0.08); }
+  .pill.ok .dot { background: var(--accent-2); box-shadow: 0 0 8px var(--accent-2); }
+  .pill.warn { color: var(--warn); border-color: rgba(251, 191, 36, 0.35); background: rgba(251, 191, 36, 0.08); }
+  .pill.warn .dot { background: var(--warn); }
+
+  .btn {
+    border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+    padding: 8px 15px; border-radius: 10px; font-size: 13px; font-weight: 600;
+    cursor: pointer; transition: all 0.15s ease;
+  }
+  .btn:hover { border-color: rgba(255,255,255,0.22); transform: translateY(-1px); }
+  .btn.primary {
+    background: linear-gradient(135deg, #4f8cff, #3b6ef5);
+    border-color: transparent; box-shadow: 0 4px 14px rgba(79, 140, 255, 0.32);
+  }
+  .btn.primary:hover { filter: brightness(1.08); }
+  .btn.danger { background: rgba(248, 113, 113, 0.12); color: var(--danger); border-color: rgba(248, 113, 113, 0.3); }
+  .btn.danger:hover { background: rgba(248, 113, 113, 0.2); }
+
+  /* Topology Stage */
+  .stage {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 18px 22px; display: grid; grid-template-columns: 1fr 190px 1fr; gap: 16px; align-items: center;
+  }
+  .device-card {
+    background: linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0.01));
+    border: 1px solid var(--border); border-radius: 14px; padding: 16px;
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+  .device-card.active {
+    border-color: var(--border-hi);
+    box-shadow: 0 0 0 1px rgba(79, 140, 255, 0.2), 0 10px 26px rgba(0,0,0,0.35);
+  }
+  .dev-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .dev-title { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 15px; }
+  .dev-tag { font-size: 11px; padding: 3px 8px; border-radius: 6px; background: rgba(255,255,255,0.06); color: var(--muted); }
+  .dev-meta { font-size: 12px; color: var(--muted); line-height: 1.6; }
+  .bridge-mid {
+    display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;
+  }
+  .flow-badge {
+    font-size: 12px; font-weight: 700; padding: 6px 12px; border-radius: 999px;
+    background: rgba(79, 140, 255, 0.14); color: #8ec5ff; border: 1px solid rgba(79, 140, 255, 0.35);
+    width: 100%;
+  }
+  .flow-sub { font-size: 11px; color: var(--muted); }
+
+  /* Main 2-column Grid */
+  .grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 16px; }
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 18px 20px; display: flex; flex-direction: column; gap: 14px;
+  }
+  .card-head { display: flex; align-items: center; justify-content: space-between; }
+  .card-title { font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .card-sub { font-size: 12px; color: var(--muted); }
+
+  /* Presets */
+  .presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .preset-btn {
+    text-align: left; padding: 10px 11px; border-radius: 11px;
+    border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+    cursor: pointer; transition: all 0.15s;
+  }
+  .preset-btn:hover { border-color: var(--border-hi); }
+  .preset-btn.selected {
+    border-color: var(--accent); background: rgba(79, 140, 255, 0.14);
+  }
+  .preset-btn strong { display: block; font-size: 12px; margin-bottom: 3px; }
+  .preset-btn span { font-size: 11px; color: var(--muted); line-height: 1.35; display: block; }
+
+  /* Segmented Control */
+  .field { display: flex; flex-direction: column; gap: 7px; }
+  .field-label { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; color: #c7d1e3; }
+  .field-label small { color: var(--muted); font-weight: 400; }
+  .seg {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
+    background: #0d111a; padding: 4px; border-radius: 10px; border: 1px solid var(--border);
+  }
+  .seg button {
+    border: none; background: transparent; color: var(--muted); font-size: 12px; font-weight: 600;
+    padding: 7px 6px; border-radius: 7px; cursor: pointer; transition: all 0.15s;
+  }
+  .seg button.active {
+    background: var(--accent); color: #fff; box-shadow: 0 2px 8px rgba(79, 140, 255, 0.35);
+  }
+
+  /* Toggle Rows */
+  .toggle-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 10px 12px; border-radius: 11px; background: var(--surface-2); border: 1px solid var(--border);
+  }
+  .toggle-info strong { display: block; font-size: 13px; }
+  .toggle-info span { font-size: 11px; color: var(--muted); }
+  .switch {
+    position: relative; width: 42px; height: 24px; flex-shrink: 0;
+  }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider {
+    position: absolute; inset: 0; border-radius: 999px; background: #2b3447; cursor: pointer; transition: 0.18s;
+  }
+  .slider:before {
+    content: ""; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px;
+    border-radius: 50%; background: #fff; transition: 0.18s;
+  }
+  .switch input:checked + .slider { background: var(--accent); }
+  .switch input:checked + .slider:before { transform: translateX(18px); }
+
+  /* Select */
+  select {
+    width: 100%; background: #0d111a; color: var(--text);
+    border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px;
+    font-size: 13px; outline: none; cursor: pointer;
+  }
+  select:focus { border-color: var(--accent); }
+
+  /* Footer bar */
+  .footer {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 12px; color: var(--muted); padding: 2px 4px;
+  }
+  kbd {
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 5px;
+    padding: 2px 6px; font-size: 11px; color: #cbd5e1; font-family: ui-monospace, monospace;
+  }
+  @media (max-width: 860px) {
+    .stage, .grid { grid-template-columns: 1fr; }
+    .presets { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <!-- Header -->
+  <div class="header">
+    <div class="brand">
+      <div class="logo">⇄</div>
+      <div>
+        <h1>Together <span style="font-size:12px;color:#8ec5ff;font-weight:600">v4.0</span></h1>
+        <p>对称 P2P 双向跨屏键鼠 · 交叉外设路由 · 48kHz 无损音频桥</p>
+      </div>
+    </div>
+    <div class="header-right">
+      <div id="linkPill" class="pill"><span class="dot"></span><span id="linkText">检测通道中...</span></div>
+      <button class="btn primary" onclick="startService()">一键启动双端</button>
+      <button class="btn danger" onclick="stopService()">停止</button>
+    </div>
+  </div>
+
+  <!-- Visual Dual-Screen Topology -->
+  <div class="stage">
+    <div id="macCard" class="device-card">
+      <div class="dev-head">
+        <div class="dev-title">💻 MacBook Air</div>
+        <span id="macSideTag" class="dev-tag">左侧屏幕</span>
+      </div>
+      <div class="dev-meta">
+        <div>触控板/鼠标：往右滑控制 Windows</div>
+        <div>键盘去向：<strong id="macKbSummary" style="color:#eef2f8">跟随光标</strong></div>
+      </div>
+    </div>
+
+    <div class="bridge-mid">
+      <div id="flowBadge" class="flow-badge">⇄ 双向待命</div>
+      <div id="audioBadge" class="flow-sub">音频桥：检测中...</div>
+      <button class="btn" style="padding:5px 10px;font-size:11px" onclick="probeLink()">刷新链路测速</button>
+    </div>
+
+    <div id="winCard" class="device-card">
+      <div class="dev-head">
+        <div class="dev-title">🖥️ Windows 主机</div>
+        <span id="winSideTag" class="dev-tag">右侧屏幕</span>
+      </div>
+      <div class="dev-meta">
+        <div>物理鼠标：往左滑控制 Mac（边缘停靠无残留）</div>
+        <div>键盘去向：<strong id="winKbSummary" style="color:#eef2f8">跟随光标</strong></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Grid -->
+  <div class="grid">
+    <!-- Left: Cross-Device Input Matrix -->
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title">⌨️ 交叉键鼠路由中心</div>
+        <span id="inputStatusPill" class="pill"><span class="dot"></span>未连接</span>
+      </div>
+
+      <div class="presets">
+        <button id="presetStd" class="preset-btn" onclick="applyPreset('standard')">
+          <strong>⇄ 自由双向 + 交叉共存</strong>
+          <span>Win 鼠控 Mac 时，Mac 键盘可直接打字不踢鼠标</span>
+        </button>
+        <button id="presetMacKbWinMouse" class="preset-btn" onclick="applyPreset('mac_kb_to_win')">
+          <strong>💻 Mac 键盘 + 🖱️ Win 鼠标</strong>
+          <span>Mac 键盘固定打字到 Win，Win 鼠标自由操控</span>
+        </button>
+        <button id="presetWinKbMacPad" class="preset-btn" onclick="applyPreset('win_kb_to_mac')">
+          <strong>⌨️ Win 键盘 + 👆 Mac 触控板</strong>
+          <span>Win 键盘固定打字到 Mac，触控板自由操控</span>
+        </button>
+      </div>
+
+      <div class="toggle-row">
+        <div class="toggle-info">
+          <strong>交叉外设共存模式（键盘不踢走对方鼠标）</strong>
+          <span>开启后，本地敲键盘不会抢走远程鼠标；只有摸物理鼠标/触控板才会收回光标</span>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="chkCrossDevice" checked onchange="setInputCfg({cross_device: this.checked ? 1 : 0})">
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="field">
+        <div class="field-label"><span>Mac 物理键盘输出目标</span><small>随时切回「跟随光标」</small></div>
+        <div class="seg" id="segMacKb">
+          <button data-v="0" onclick="setInputCfg({mac_kb: 0})">跟随光标</button>
+          <button data-v="1" onclick="setInputCfg({mac_kb: 1})">仅控 Mac</button>
+          <button data-v="2" onclick="setInputCfg({mac_kb: 2})">固定发往 Win</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="field-label"><span>Windows 物理键盘输出目标</span><small>支持与 Mac 触控板交叉组合</small></div>
+        <div class="seg" id="segWinKb">
+          <button data-v="0" onclick="setInputCfg({win_kb: 0})">跟随光标</button>
+          <button data-v="1" onclick="setInputCfg({win_kb: 1})">仅控 Win</button>
+          <button data-v="2" onclick="setInputCfg({win_kb: 2})">固定发往 Mac</button>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div class="toggle-row">
+          <div class="toggle-info"><strong>互换 Ctrl ↔ Cmd</strong><span>跨系统复制粘贴顺手</span></div>
+          <label class="switch">
+            <input type="checkbox" id="chkSwapMods" onchange="setInputCfg({swap_mods: this.checked ? 1 : 0})">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="toggle-row">
+          <div class="toggle-info"><strong>反转自然滚动</strong><span>调整滚轮上下方向</span></div>
+          <label class="switch">
+            <input type="checkbox" id="chkNatScroll" onchange="setInputCfg({natural_scroll: this.checked ? 1 : 0})">
+            <span class="slider"></span>
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right: Zero-Driver 48kHz Audio Bridge -->
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title">🔊 无损音频路由中心</div>
+        <span id="audioStatusPill" class="pill"><span class="dot"></span>未连接</span>
+      </div>
+
+      <div class="field">
+        <div class="field-label"><span>Mac 系统声音播放位置</span><small>48kHz 立体声无损 PCM</small></div>
+        <div class="seg" id="segAudioMode">
+          <button data-v="both" onclick="setAudioCfg({mode: 'both'})">双端同时</button>
+          <button data-v="win" onclick="setAudioCfg({mode: 'win'})">仅 Win 播放</button>
+          <button data-v="mac" onclick="setAudioCfg({mode: 'mac'})">仅 Mac 本地</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="field-label"><span>Windows 接收播放设备</span><small>热切换无需断连</small></div>
+        <select id="selWinAudio" onchange="setAudioCfg({win_dev: this.value})">
+          <option value="-1">Windows 系统默认设备</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <div class="field-label"><span>Mac 系统输出设备</span><small>远程切蓝牙耳机/扬声器</small></div>
+        <select id="selMacAudio" onchange="setAudioCfg({mac_dev: this.value})">
+          <option value="">等待 Mac 连接同步设备...</option>
+        </select>
+      </div>
+
+      <div class="toggle-row" style="margin-top:auto">
+        <div class="toggle-info">
+          <strong>暂停全部跨屏键鼠</strong>
+          <span>临时锁在各自本机，音频不受影响</span>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="chkPaused" onchange="setInputCfg({paused: this.checked ? 1 : 0})">
+          <span class="slider"></span>
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <!-- Footer -->
+  <div class="footer">
+    <div id="actionMsg">状态：就绪</div>
+    <div>紧急收回控制权：Win <kbd>Ctrl+Alt+Esc</kbd> · Mac <kbd>Ctrl+Option+Esc</kbd></div>
+  </div>
+</div>
+
+<script>
+const KB_LABELS = ['跟随光标', '仅控本机', '固定发往对方'];
+let lastWinDevsSig = '';
+let lastMacDevsSig = '';
+
+function setSegActive(id, val) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  for (const btn of el.querySelectorAll('button')) {
+    btn.classList.toggle('active', String(btn.dataset.v) === String(val));
+  }
+}
+
+async function apiPost(path, body) {
+  try {
+    await fetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {})
+    });
+    setTimeout(refreshStatus, 120);
+  } catch (e) {}
+}
+
+function setInputCfg(obj) { apiPost('/api/input/config', obj); }
+function setAudioCfg(obj) { apiPost('/api/audio/config', obj); }
+function startService() { apiPost('/api/service/start', { mac_edge: 'left' }); }
+function stopService() { apiPost('/api/service/stop', {}); }
+function probeLink() { apiPost('/api/link/probe', {}); }
+
+function applyPreset(name) {
+  if (name === 'standard') {
+    setInputCfg({ cross_device: 1, win_kb: 0, mac_kb: 0, paused: 0 });
+  } else if (name === 'mac_kb_to_win') {
+    setInputCfg({ cross_device: 1, win_kb: 0, mac_kb: 2, paused: 0 });
+  } else if (name === 'win_kb_to_mac') {
+    setInputCfg({ cross_device: 1, win_kb: 2, mac_kb: 0, paused: 0 });
+  }
+}
+
+async function refreshStatus() {
+  try {
+    const res = await fetch('/api/status');
+    const d = await res.json();
+
+    // Link Pill
+    const lp = document.getElementById('linkPill');
+    const lt = document.getElementById('linkText');
+    lp.className = 'pill';
+    if (d.link.target === 'mac-eth') {
+      lp.classList.add('ok');
+      lt.textContent = `千兆网线直连 · ${d.link.rtt_ms >= 0 ? d.link.rtt_ms + 'ms' : 'OK'}`;
+    } else if (d.link.target === 'mac') {
+      lp.classList.add('warn');
+      lt.textContent = `Wi-Fi 互联 · ${d.link.rtt_ms >= 0 ? d.link.rtt_ms + 'ms' : 'OK'}`;
+    } else if (d.link.target === 'checking') {
+      lt.textContent = '检测通道中...';
+    } else {
+      lt.textContent = 'Mac 未在线';
+    }
+
+    // Input state
+    const inp = d.input || {};
+    const inpPill = document.getElementById('inputStatusPill');
+    inpPill.className = 'pill ' + (inp.connected ? 'ok' : (d.input_running ? 'warn' : ''));
+    inpPill.innerHTML = `<span class="dot"></span>${inp.connected ? '双向已连接' : (d.input_running ? '等待 Mac 连接' : '未启动')}`;
+
+    const flow = document.getElementById('flowBadge');
+    const macCard = document.getElementById('macCard');
+    const winCard = document.getElementById('winCard');
+    macCard.classList.remove('active');
+    winCard.classList.remove('active');
+    if (!inp.connected) {
+      flow.textContent = '⏸️ 等待双端连接';
+    } else if (inp.paused) {
+      flow.textContent = '⏸️ 已暂停跨屏';
+    } else if (inp.pointer === 'win_to_mac') {
+      flow.textContent = '⬅️ Win 鼠标正在控制 Mac';
+      macCard.classList.add('active');
+    } else if (inp.pointer === 'mac_to_win') {
+      flow.textContent = '➡️ Mac 触控板正在控制 Win';
+      winCard.classList.add('active');
+    } else {
+      flow.textContent = '⇄ 双向实时就绪';
+    }
+
+    document.getElementById('chkCrossDevice').checked = !!inp.cross_device;
+    document.getElementById('chkSwapMods').checked = !!inp.swap_mods;
+    document.getElementById('chkNatScroll').checked = !!inp.natural_scroll;
+    document.getElementById('chkPaused').checked = !!inp.paused;
+
+    setSegActive('segWinKb', inp.win_kb ?? 0);
+    setSegActive('segMacKb', inp.mac_kb ?? 0);
+    document.getElementById('winKbSummary').textContent = inp.win_kb === 2 ? '固定发往 Mac' : (inp.win_kb === 1 ? '仅控 Win' : '跟随光标');
+    document.getElementById('macKbSummary').textContent = inp.mac_kb === 2 ? '固定发往 Win' : (inp.mac_kb === 1 ? '仅控 Mac' : '跟随光标');
+
+    document.getElementById('presetStd').classList.toggle('selected', !!inp.cross_device && inp.win_kb === 0 && inp.mac_kb === 0);
+    document.getElementById('presetMacKbWinMouse').classList.toggle('selected', inp.mac_kb === 2 && inp.win_kb === 0);
+    document.getElementById('presetWinKbMacPad').classList.toggle('selected', inp.win_kb === 2 && inp.mac_kb === 0);
+
+    // Audio state
+    const aud = d.audio || {};
+    const audPill = document.getElementById('audioStatusPill');
+    audPill.className = 'pill ' + (aud.connected ? 'ok' : (d.audio_running ? 'warn' : ''));
+    audPill.innerHTML = `<span class="dot"></span>${aud.connected ? '48kHz 已连接' : (d.audio_running ? '等待 Mac 音频' : '未启动')}`;
+    const modeNames = { both: '双端同时播放', win: '仅 Win 播放', mac: '仅 Mac 本地' };
+    document.getElementById('audioBadge').textContent = aud.connected ? `🔊 音频：${modeNames[aud.mode] || aud.mode}` : '🔊 音频桥未连接';
+    setSegActive('segAudioMode', aud.mode || 'both');
+
+    // Sync Win Audio dropdown only if list changed
+    const winDevs = aud.win_devs || [];
+    const winSig = JSON.stringify(winDevs);
+    const selWin = document.getElementById('selWinAudio');
+    if (winDevs.length && winSig !== lastWinDevsSig) {
+      lastWinDevsSig = winSig;
+      selWin.innerHTML = winDevs.map(x => `<option value="${x.id}">${x.name}</option>`).join('');
+    }
+    if (aud.win_sel !== undefined && document.activeElement !== selWin) {
+      selWin.value = String(aud.win_sel);
+    }
+
+    // Sync Mac Audio dropdown
+    const macDevs = aud.mac_devs || [];
+    const macSig = JSON.stringify(macDevs);
+    const selMac = document.getElementById('selMacAudio');
+    if (macDevs.length && macSig !== lastMacDevsSig) {
+      lastMacDevsSig = macSig;
+      selMac.innerHTML = macDevs.map(x => `<option value="${x.id}">${x.name}${x.is_default ? ' (默认)' : ''}</option>`).join('');
+    }
+    const defMac = macDevs.find(x => x.is_default);
+    if (defMac && document.activeElement !== selMac) {
+      selMac.value = String(defMac.id);
+    }
+
+    if (d.last_action) {
+      document.getElementById('actionMsg').textContent = '状态：' + d.last_action;
+    }
+  } catch (e) {}
+}
+
+refreshStatus();
+setInterval(refreshStatus, 1000);
+</script>
+</body>
+</html>

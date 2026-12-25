@@ -33,6 +33,18 @@
 #define MSG_KEY         7
 #define MSG_PING        8
 #define MSG_PONG        9
+#define MSG_CONFIG      11
+
+#define CFG_CROSS_DEVICE    1
+#define CFG_MAC_KB_ROUTE    2
+#define CFG_WIN_KB_ROUTE    3
+#define CFG_SWAP_MODS       4
+#define CFG_NATURAL_SCROLL  5
+#define CFG_PAUSED          6
+
+#define KB_FOLLOW 0
+#define KB_LOCAL  1
+#define KB_PEER   2
 
 #define EDGE_LEFT   0
 #define EDGE_RIGHT  1
@@ -51,6 +63,8 @@ static atomic_int g_state = STATE_LOCAL;
 static atomic_bool g_connected = false;
 static atomic_bool g_paused = false;
 static atomic_bool g_receiving_remote = false;
+static atomic_bool g_cross_device_mode = true; // true = Mac keyboard does NOT kick Windows mouse!
+static atomic_int g_mac_kb_route = KB_FOLLOW;  // 0=Follow, 1=LocalOnly, 2=PinToWin
 static atomic_bool g_swap_cmd_ctrl = false;
 static atomic_bool g_natural_scroll = false; // false = standard wheel direction Win->Mac
 
@@ -521,9 +535,33 @@ static void handle_incoming(uint8_t msg_type, int32_t arg1, int32_t arg2, int32_
             break;
         }
         case MSG_KEY: {
-            if (atomic_load(&g_receiving_remote)) {
+            if (!atomic_load(&g_paused)) {
                 inject_key(arg1, arg2 != 0);
             }
+            break;
+        }
+        case MSG_CONFIG: {
+            switch (arg1) {
+                case CFG_CROSS_DEVICE:
+                    atomic_store(&g_cross_device_mode, arg2 != 0);
+                    break;
+                case CFG_MAC_KB_ROUTE:
+                    atomic_store(&g_mac_kb_route, arg2 & 3);
+                    break;
+                case CFG_SWAP_MODS:
+                    atomic_store(&g_swap_cmd_ctrl, arg2 != 0);
+                    break;
+                case CFG_NATURAL_SCROLL:
+                    atomic_store(&g_natural_scroll, arg2 != 0);
+                    break;
+                case CFG_PAUSED:
+                    atomic_store(&g_paused, arg2 != 0);
+                    if (arg2 != 0) force_local();
+                    break;
+                default:
+                    break;
+            }
+            update_menu_bar_ui();
             break;
         }
         case MSG_PING: {
@@ -639,7 +677,55 @@ static CGEventRef event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEventR
         return event;
     }
 
-    // Instant Physical Reclaim: if Windows was controlling Mac and user touches Mac trackpad/KB!
+    bool is_kb_event = (type == kCGEventKeyDown || type == kCGEventKeyUp || type == kCGEventFlagsChanged);
+
+    // Handle keyboard events with independent Cross-Device Routing!
+    if (is_kb_event) {
+        if (type == kCGEventKeyDown) {
+            CGKeyCode kc = (CGKeyCode)CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
+            CGEventFlags fl = CGEventGetFlags(event);
+            // Emergency escape: Ctrl + Option + Esc -> return local & reset pinned keyboard
+            if (kc == kVK_Escape && (fl & kCGEventFlagMaskControl) && (fl & kCGEventFlagMaskAlternate)) {
+                atomic_store(&g_mac_kb_route, KB_FOLLOW);
+                force_local();
+                update_menu_bar_ui();
+                return NULL;
+            }
+        }
+
+        int kb_route = atomic_load(&g_mac_kb_route);
+        bool send_to_peer = atomic_load(&g_connected) && !atomic_load(&g_paused) &&
+            (kb_route == KB_PEER || (kb_route == KB_FOLLOW && atomic_load(&g_state) == STATE_REMOTE));
+
+        if (send_to_peer) {
+            if (type == kCGEventFlagsChanged) {
+                emit_modifier_diff((uint64_t)CGEventGetFlags(event));
+            } else {
+                CGKeyCode kc = (CGKeyCode)CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
+                int32_t hid = keycode_to_hid(kc);
+                if (hid > 0) {
+                    send_packet(MSG_KEY, hid, (type == kCGEventKeyDown) ? 1 : 0, 0);
+                }
+            }
+            return NULL;
+        }
+
+        if (type == kCGEventFlagsChanged) {
+            g_last_phys_flags = (uint64_t)CGEventGetFlags(event);
+        }
+
+        // Cross-device mode ON (default): Mac keyboard types locally WITHOUT kicking Windows' mouse!
+        if (!atomic_load(&g_cross_device_mode) && atomic_load(&g_receiving_remote)) {
+            atomic_store(&g_receiving_remote, false);
+            g_remote_btn_mask = 0;
+            g_remote_mod_flags = 0;
+            send_packet(MSG_RECLAIM, 0, 0, 0);
+            update_menu_bar_ui();
+        }
+        return event;
+    }
+
+    // Pointer/trackpad physical event: reclaim immediately if Windows was controlling Mac
     if (atomic_load(&g_receiving_remote)) {
         atomic_store(&g_receiving_remote, false);
         g_remote_btn_mask = 0;
