@@ -42,6 +42,10 @@
 #define CFG_NATURAL_SCROLL  5
 #define CFG_PAUSED          6
 #define CFG_MAC_AX_TRUSTED  7
+#define CFG_ACTIVE_SCREEN   8 // 0=WIN, 1=MAC
+
+#define SCREEN_WIN 0
+#define SCREEN_MAC 1
 
 #define KB_FOLLOW 0
 #define KB_LOCAL  1
@@ -64,6 +68,7 @@ static atomic_int g_state = STATE_LOCAL;
 static atomic_bool g_connected = false;
 static atomic_bool g_paused = false;
 static atomic_bool g_receiving_remote = false;
+static atomic_int g_active_screen = SCREEN_WIN; // 0=WIN, 1=MAC (unified focus for both keyboards!)
 static atomic_bool g_cross_device_mode = true; // true = Mac keyboard does NOT kick Windows mouse!
 static atomic_int g_mac_kb_route = KB_FOLLOW;  // 0=Follow, 1=LocalOnly, 2=PinToWin
 static atomic_bool g_swap_cmd_ctrl = false;
@@ -128,6 +133,16 @@ static CGRect main_screen_bounds(void) {
     return CGDisplayBounds(CGMainDisplayID());
 }
 
+static void set_active_screen(int screen, bool notify_peer) {
+    int prev = atomic_exchange(&g_active_screen, screen);
+    if (prev != screen) {
+        if (notify_peer) {
+            send_packet(MSG_CONFIG, CFG_ACTIVE_SCREEN, screen, 0);
+        }
+        update_menu_bar_ui();
+    }
+}
+
 static void enter_remote(double y_px) {
     if (!atomic_load(&g_connected) || atomic_load(&g_paused)) return;
     int expected = STATE_LOCAL;
@@ -150,6 +165,7 @@ static void enter_remote(double y_px) {
 
     int32_t peer_entry_edge = (g_peer_edge == EDGE_RIGHT) ? EDGE_LEFT : EDGE_RIGHT;
     send_packet(MSG_ENTER, peer_entry_edge, y_norm, 0);
+    set_active_screen(SCREEN_WIN, true);
     update_menu_bar_ui();
 }
 
@@ -170,6 +186,7 @@ static void force_local(void) {
 
 static void return_to_local(int32_t edge, int32_t y_norm) {
     force_local();
+    set_active_screen(SCREEN_MAC, true);
     CGRect b = main_screen_bounds();
     double y = b.origin.y + (fmin(fmax((double)y_norm, 0.0), 10000.0) / 10000.0) * (b.size.height - 1.0);
     double x = (edge == EDGE_RIGHT) ? (b.origin.x + b.size.width - 6.0) : (b.origin.x + 6.0);
@@ -464,6 +481,7 @@ static void handle_incoming(uint8_t msg_type, int32_t arg1, int32_t arg2, int32_
             }
             force_local();
             atomic_store(&g_receiving_remote, true);
+            set_active_screen(SCREEN_MAC, false);
             g_remote_btn_mask = 0;
             g_remote_mod_flags = 0;
 
@@ -558,6 +576,9 @@ static void handle_incoming(uint8_t msg_type, int32_t arg1, int32_t arg2, int32_
                 case CFG_PAUSED:
                     atomic_store(&g_paused, arg2 != 0);
                     if (arg2 != 0) force_local();
+                    break;
+                case CFG_ACTIVE_SCREEN:
+                    atomic_store(&g_active_screen, arg2 != 0 ? SCREEN_MAC : SCREEN_WIN);
                     break;
                 default:
                     break;
@@ -690,14 +711,17 @@ static CGEventRef event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEventR
             if (kc == kVK_Escape && (fl & kCGEventFlagMaskControl) && (fl & kCGEventFlagMaskAlternate)) {
                 atomic_store(&g_mac_kb_route, KB_FOLLOW);
                 force_local();
+                set_active_screen(SCREEN_MAC, true);
                 update_menu_bar_ui();
                 return NULL;
             }
         }
 
         int kb_route = atomic_load(&g_mac_kb_route);
+        bool follow_to_win = (atomic_load(&g_state) == STATE_REMOTE) ||
+            (atomic_load(&g_cross_device_mode) && atomic_load(&g_active_screen) == SCREEN_WIN);
         bool send_to_peer = atomic_load(&g_connected) && !atomic_load(&g_paused) &&
-            (kb_route == KB_PEER || (kb_route == KB_FOLLOW && atomic_load(&g_state) == STATE_REMOTE));
+            (kb_route == KB_PEER || (kb_route == KB_FOLLOW && follow_to_win));
 
         if (send_to_peer) {
             if (type == kCGEventFlagsChanged) {
@@ -733,8 +757,13 @@ static CGEventRef event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEventR
         g_remote_btn_mask = 0;
         g_remote_mod_flags = 0;
         send_packet(MSG_RECLAIM, 0, 0, 0);
+        set_active_screen(SCREEN_MAC, true);
         update_menu_bar_ui();
         return event;
+    }
+
+    if (atomic_load(&g_state) == STATE_LOCAL && atomic_load(&g_connected)) {
+        set_active_screen(SCREEN_MAC, true);
     }
 
     int st = atomic_load(&g_state);

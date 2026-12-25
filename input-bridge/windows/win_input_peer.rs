@@ -43,6 +43,10 @@ const CFG_SWAP_MODS: i32 = 4;
 const CFG_NATURAL_SCROLL: i32 = 5;
 const CFG_PAUSED: i32 = 6;
 const CFG_MAC_AX_TRUSTED: i32 = 7;
+const CFG_ACTIVE_SCREEN: i32 = 8; // 0=WIN, 1=MAC
+
+const SCREEN_WIN: u8 = 0;
+const SCREEN_MAC: u8 = 1;
 
 // Keyboard routing modes: 0=Follow Pointer, 1=Local Only, 2=Pin to Peer
 const KB_FOLLOW: u8 = 0;
@@ -372,6 +376,7 @@ struct Shared {
     connected: AtomicBool,
     paused: AtomicBool,
     receiving_remote: AtomicBool,
+    active_screen: AtomicU8,       // 0=WIN, 1=MAC (unified focus for both keyboards!)
     cross_device_mode: AtomicBool, // true = local keyboard does NOT kick remote pointer
     win_kb_route: AtomicU8,        // 0=Follow, 1=LocalOnly, 2=PinToMac
     mac_kb_route: AtomicU8,        // 0=Follow, 1=LocalOnly, 2=PinToWin (synced to Mac)
@@ -438,6 +443,16 @@ fn screen_bounds() -> (i32, i32, i32, i32) {
     }
 }
 
+fn set_active_screen(screen: u8, notify_peer: bool) {
+    let prev = shared().active_screen.swap(screen, Ordering::SeqCst);
+    if prev != screen {
+        if notify_peer {
+            send_packet(MSG_CONFIG, CFG_ACTIVE_SCREEN, screen as i32, 0);
+        }
+        notify_tray_update();
+    }
+}
+
 fn enter_remote(y_px: i32) {
     let s = shared();
     if !s.connected.load(Ordering::SeqCst) || s.paused.load(Ordering::SeqCst) {
@@ -470,6 +485,7 @@ fn enter_remote(y_px: i32) {
         EDGE_LEFT
     };
     send_packet(MSG_ENTER, peer_entry_edge, y_norm, 0);
+    set_active_screen(SCREEN_MAC, true);
     notify_tray_update();
 }
 
@@ -502,6 +518,7 @@ fn release_all_local_injected_keys() {
 
 fn return_to_local(edge: i32, y_norm: i32) {
     force_local();
+    set_active_screen(SCREEN_WIN, true);
     let (vx, vy, vw, vh) = screen_bounds();
     let y = vy + ((y_norm.clamp(0, 10000) as f64 / 10000.0) * (vh - 1) as f64) as i32;
     let x = if edge == EDGE_LEFT {
@@ -749,6 +766,7 @@ fn handle_incoming(msg_type: u8, arg1: i32, arg2: i32, _arg3: i32) {
             }
             force_local();
             s.receiving_remote.store(true, Ordering::SeqCst);
+            set_active_screen(SCREEN_WIN, false);
             let (vx, vy, vw, vh) = screen_bounds();
             let x = if arg1 == EDGE_LEFT {
                 vx + 4
@@ -844,6 +862,10 @@ fn handle_incoming(msg_type: u8, arg1: i32, arg2: i32, _arg3: i32) {
                 CFG_MAC_AX_TRUSTED => {
                     s.mac_ax_trusted.store(arg2 != 0, Ordering::SeqCst);
                 }
+                CFG_ACTIVE_SCREEN => {
+                    let scr = if arg2 != 0 { SCREEN_MAC } else { SCREEN_WIN };
+                    s.active_screen.store(scr, Ordering::SeqCst);
+                }
                 _ => {}
             }
             notify_tray_update();
@@ -874,6 +896,7 @@ fn run_tcp_session(mut stream: TcpStream) {
     send_packet(MSG_CONFIG, CFG_MAC_KB_ROUTE, shared().mac_kb_route.load(Ordering::SeqCst) as i32, 0);
     send_packet(MSG_CONFIG, CFG_SWAP_MODS, if shared().swap_cmd_ctrl.load(Ordering::SeqCst) { 1 } else { 0 }, 0);
     send_packet(MSG_CONFIG, CFG_NATURAL_SCROLL, if shared().natural_scroll.load(Ordering::SeqCst) { 1 } else { 0 }, 0);
+    send_packet(MSG_CONFIG, CFG_ACTIVE_SCREEN, shared().active_screen.load(Ordering::SeqCst) as i32, 0);
     notify_tray_update();
 
     let mut buf = [0u8; 16];
@@ -922,8 +945,13 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, w_param: WPARAM, l_param: L
         s.receiving_remote.store(false, Ordering::SeqCst);
         release_all_local_injected_keys();
         send_packet(MSG_RECLAIM, 0, 0, 0);
+        set_active_screen(SCREEN_WIN, true);
         notify_tray_update();
         return CallNextHookEx(null_mut(), code, w_param, l_param);
+    }
+
+    if s.state.load(Ordering::SeqCst) == STATE_LOCAL && s.connected.load(Ordering::SeqCst) {
+        set_active_screen(SCREEN_WIN, true);
     }
 
     if s.state.load(Ordering::SeqCst) == STATE_REMOTE {
@@ -1038,15 +1066,18 @@ unsafe extern "system" fn kb_hook_proc(code: i32, w_param: WPARAM, l_param: LPAR
             s.mac_kb_route.store(KB_FOLLOW, Ordering::SeqCst);
             send_packet(MSG_CONFIG, CFG_MAC_KB_ROUTE, KB_FOLLOW as i32, 0);
             force_local();
+            set_active_screen(SCREEN_WIN, true);
             notify_tray_update();
             return 1;
         }
     }
 
     let kb_route = s.win_kb_route.load(Ordering::SeqCst);
+    let follow_to_mac = s.state.load(Ordering::SeqCst) == STATE_REMOTE
+        || (s.cross_device_mode.load(Ordering::SeqCst) && s.active_screen.load(Ordering::SeqCst) == SCREEN_MAC);
     let send_to_peer = s.connected.load(Ordering::SeqCst)
         && !s.paused.load(Ordering::SeqCst)
-        && (kb_route == KB_PEER || (kb_route == KB_FOLLOW && s.state.load(Ordering::SeqCst) == STATE_REMOTE));
+        && (kb_route == KB_PEER || (kb_route == KB_FOLLOW && follow_to_mac));
 
     if send_to_peer {
         if pressed || released {
@@ -1323,6 +1354,7 @@ fn main() {
         connected: AtomicBool::new(false),
         paused: AtomicBool::new(false),
         receiving_remote: AtomicBool::new(false),
+        active_screen: AtomicU8::new(SCREEN_WIN),
         cross_device_mode: AtomicBool::new(true),
         win_kb_route: AtomicU8::new(KB_FOLLOW),
         mac_kb_route: AtomicU8::new(KB_FOLLOW),
