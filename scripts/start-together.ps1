@@ -7,9 +7,8 @@
 param(
     [string]$SshEthHost = "mac-eth",
     [string]$SshFallbackHost = "mac",
-    [string]$EthernetAlias = "Ethernet",
-    [string]$InputPeerExe = "$PSScriptRoot\..\input-bridge\windows\win-input-peer.exe",
-    [string]$AudioRxExe = "$PSScriptRoot\..\audio-bridge\windows\win-audio-rx.exe",
+    [string]$InputPeerExe = "$PSScriptRoot\..\bin\win-input-peer.exe",
+    [string]$AudioRxExe = "$PSScriptRoot\..\bin\win-audio-rx.exe",
     [ValidateSet("left", "right")]
     [string]$MacEdge = "left",
     [switch]$MuteMacLocal,
@@ -22,7 +21,7 @@ $ErrorActionPreference = "Continue"
 Write-Host "=== Starting Together v3.0 (Symmetric P2P InputBridge + AudioBridge) ===" -ForegroundColor Cyan
 
 # 1. Auto-detect best SSH link (prefer 1Gbps direct Ethernet; auto-refresh link-local IP; fallback to Wi-Fi)
-$winEthIp = (Get-NetIPAddress -InterfaceAlias $EthernetAlias -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty IPAddress)
+$winEthIp = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -like "169.254.*" } | Select-Object -First 1 -ExpandProperty IPAddress)
 $sshCfgPath = "$env:USERPROFILE\.ssh\config"
 if ($winEthIp -and (Test-Path $sshCfgPath)) {
     $cfg0 = [System.IO.File]::ReadAllText($sshCfgPath, [System.Text.Encoding]::UTF8)

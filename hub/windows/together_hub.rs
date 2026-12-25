@@ -87,15 +87,7 @@ fn probe_link(state: &Arc<Mutex<HubState>>) {
 }
 
 fn run_start_script(state: &Arc<Mutex<HubState>>, mac_edge: &str) {
-    let script = {
-        let st = state.lock().unwrap();
-        let local_script = PathBuf::from(r"E:\Deskflow\start-deskflow-eth.ps1");
-        if local_script.exists() {
-            local_script
-        } else {
-            st.root_dir.join("scripts").join("start-together.ps1")
-        }
-    };
+    let script = state.lock().unwrap().root_dir.join("scripts").join("start-together.ps1");
     {
         let mut st = state.lock().unwrap();
         st.mac_edge = mac_edge.to_string();
@@ -108,9 +100,7 @@ fn run_start_script(state: &Arc<Mutex<HubState>>, mac_edge: &str) {
         cmd.creation_flags(CREATE_NO_WINDOW);
         cmd.args(["-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"]);
         cmd.arg(&script);
-        if script.file_name().and_then(|s| s.to_str()) == Some("start-together.ps1") {
-            cmd.args(["-MacEdge", &edge]);
-        }
+        cmd.args(["-MacEdge", &edge]);
         let ok = cmd.status().map(|s| s.success()).unwrap_or(false);
         let mut st = st_bg.lock().unwrap();
         st.last_action = if ok {
@@ -309,17 +299,21 @@ fn main() {
         }
     }
 
-    // Locate repo root (two levels up from hub/windows/together-hub.exe or fallback to E:\together)
+    // Locate repo root (one level up from bin/ or two levels up from hub/windows/)
     let exe_dir = env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.to_path_buf()))
         .unwrap_or_else(|| PathBuf::from("."));
-    let root_dir = exe_dir
-        .parent()
-        .and_then(|p| p.parent())
-        .map(|p| p.to_path_buf())
-        .filter(|p| p.join("scripts").exists())
-        .unwrap_or_else(|| PathBuf::from(r"E:\together"));
+    let mut root_dir = PathBuf::from(r"E:\together");
+    if let Some(p1) = exe_dir.parent() {
+        if p1.join("scripts").exists() {
+            root_dir = p1.to_path_buf();
+        } else if let Some(p2) = p1.parent() {
+            if p2.join("scripts").exists() {
+                root_dir = p2.to_path_buf();
+            }
+        }
+    }
 
     let url = format!("http://127.0.0.1:{port}");
     let addr = format!("127.0.0.1:{port}");

@@ -9,3 +9,4 @@
 Thumbs.db
 configs/*.conf
 !configs/*.example
+bin/
