@@ -436,9 +436,12 @@ static void* audio_worker_thread(void* arg) {
         TapSession tap;
         memset(&tap, 0, sizeof(tap));
 
+        int tap_fail_streak = 0;
+
         while (g_running) {
             if (atomic_load(&g_route_mode) == ROUTE_MAC) {
                 tap_stop(&tap);
+                tap_fail_streak = 0;
                 usleep(200000);
                 continue;
             }
@@ -470,9 +473,15 @@ static void* audio_worker_thread(void* arg) {
             }
             if (tap_start(&tap, curMode == ROUTE_WIN ? 1 : 0) != 0) {
                 close(fd);
-                sleep(1);
+                tap_fail_streak++;
+                // Exponential backoff (2s -> 4s -> 8s -> 15s) to never spam CoreAudio / macOS permission popups
+                int wait_s = (tap_fail_streak == 1) ? 2 : (tap_fail_streak == 2 ? 4 : (tap_fail_streak == 3 ? 8 : 15));
+                for (int w = 0; w < wait_s * 5 && g_running && !atomic_load(&g_route_changed); w++) {
+                    usleep(200000);
+                }
                 continue;
             }
+            tap_fail_streak = 0;
 
             while (g_running) {
                 if (atomic_load(&g_route_mode) == ROUTE_MAC) {
