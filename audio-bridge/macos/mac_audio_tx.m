@@ -380,9 +380,10 @@ static int tap_start(TapSession* s, int mute_local) {
         g_resamp_phase = 0.0; g_prev_l = 0.0f; g_prev_r = 0.0f;
     }
 
+    NSString* aggUID = [NSString stringWithFormat:@"org.together.macaudiobridge.agg.%@", [[NSUUID UUID] UUIDString]];
     NSDictionary* aggDesc = @{
         @kAudioAggregateDeviceNameKey: @"MacAudioBridge Tap Device",
-        @kAudioAggregateDeviceUIDKey: @"org.together.macaudiobridge.agg",
+        @kAudioAggregateDeviceUIDKey: aggUID,
         @kAudioAggregateDeviceIsPrivateKey: @YES,
         @kAudioAggregateDeviceTapAutoStartKey: @YES,
         @kAudioAggregateDeviceTapListKey: @[
