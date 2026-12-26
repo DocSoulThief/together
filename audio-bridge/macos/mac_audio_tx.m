@@ -311,15 +311,29 @@ static OSStatus io_proc(
     return noErr;
 }
 
+static AudioObjectID g_last_default_out_dev = kAudioObjectUnknown;
+
 static OSStatus on_audio_hardware_changed(
     AudioObjectID inObjectID,
     UInt32 inNumberAddresses,
     const AudioObjectPropertyAddress* inAddresses,
     void* inClientData
 ) {
-    (void)inObjectID; (void)inNumberAddresses; (void)inAddresses; (void)inClientData;
-    atomic_store(&g_route_changed, 1);
-    pthread_cond_broadcast(&g_ring_cond);
+    (void)inObjectID; (void)inClientData;
+    BOOL defaultChanged = NO;
+    for (UInt32 i = 0; i < inNumberAddresses; i++) {
+        if (inAddresses[i].mSelector == kAudioHardwarePropertyDefaultOutputDevice) {
+            AudioObjectID curDef = get_default_output_device();
+            if (curDef != kAudioObjectUnknown && curDef != g_last_default_out_dev) {
+                g_last_default_out_dev = curDef;
+                defaultChanged = YES;
+            }
+        }
+    }
+    if (defaultChanged) {
+        atomic_store(&g_route_changed, 1);
+        pthread_cond_broadcast(&g_ring_cond);
+    }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         push_mac_state_to_win();
     });
@@ -783,6 +797,7 @@ int main(int argc, char** argv) {
         atomic_store(&g_route_mode, initMode);
 
         // Listen for output device changes & plug/unplug events
+        g_last_default_out_dev = get_default_output_device();
         AudioObjectPropertyAddress defAddr = { kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
         AudioObjectPropertyAddress devAddr = { kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
         AudioObjectAddPropertyListener(kAudioObjectSystemObject, &defAddr, on_audio_hardware_changed, NULL);
