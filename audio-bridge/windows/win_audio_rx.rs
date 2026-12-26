@@ -612,7 +612,7 @@ fn run_hub_api_server(addr: String, state: Arc<Mutex<BridgeState>>) {
                 if let Some(m) = line.strip_prefix("SET mode=") {
                     if matches!(m, "both" | "win" | "mac") {
                         st.route_mode = m.to_string();
-                        send_ctrl_line(&mut st, &format!("MODE {m}"));
+                        send_ctrl_line(&mut st, &format!("SET_MODE {m}"));
                     }
                 } else if let Some(v) = line.strip_prefix("SET win_dev=") {
                     if let Ok(id_i64) = v.parse::<i64>() {

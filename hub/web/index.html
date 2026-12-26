@@ -399,6 +399,7 @@
 let lastWinDevsSig = '';
 let lastMacDevsSig = '';
 let toastTimer = null;
+let audioLockUntil = 0;
 
 function showToast(msg) {
   if (!msg) return;
@@ -426,7 +427,11 @@ async function apiPost(path, body, msg) {
 }
 
 function setInputCfg(obj, msg) { apiPost('/api/input/config', obj, msg); }
-function setAudioCfg(obj, msg) { apiPost('/api/audio/config', obj, msg); }
+function setAudioCfg(obj, msg) {
+  audioLockUntil = Date.now() + 1500;
+  if (obj.mode) setSegActive('segAudioMode', obj.mode);
+  apiPost('/api/audio/config', obj, msg);
+}
 function startService() { apiPost('/api/service/start', { mac_edge: 'left' }, '正在启动双端服务...'); }
 function stopService() { apiPost('/api/service/stop', {}, '正在停止双端服务...'); }
 function probeLink() { apiPost('/api/link/probe', {}, '正在刷新链路测速...'); }
@@ -496,7 +501,8 @@ async function refreshStatus() {
     audPill.innerHTML = `<span class="dot" style="background:${aud.connected ? 'var(--ok)' : (d.audio_running ? 'var(--warn)' : 'var(--text-3)')}"></span>${aud.connected ? '48kHz 已连接' : (d.audio_running ? '等待 Mac' : '未启动')}`;
     const modeNames = { both: '双端同时', win: '仅 Win', mac: '仅 Mac' };
     document.getElementById('audioBadge').textContent = aud.connected ? `音频 · ${modeNames[aud.mode] || aud.mode}` : '音频未连接';
-    setSegActive('segAudioMode', aud.mode || 'both');
+    const inAudioLock = Date.now() < audioLockUntil;
+    if (!inAudioLock) setSegActive('segAudioMode', aud.mode || 'both');
 
     const winDevs = aud.win_devs || [];
     const winSig = JSON.stringify(winDevs);
@@ -505,7 +511,7 @@ async function refreshStatus() {
       lastWinDevsSig = winSig;
       selWin.innerHTML = winDevs.map(x => `<option value="${x.id}">${x.name}</option>`).join('');
     }
-    if (aud.win_sel !== undefined && document.activeElement !== selWin) selWin.value = String(aud.win_sel);
+    if (!inAudioLock && aud.win_sel !== undefined && document.activeElement !== selWin) selWin.value = String(aud.win_sel);
 
     const macDevs = aud.mac_devs || [];
     const macSig = JSON.stringify(macDevs);
@@ -515,7 +521,7 @@ async function refreshStatus() {
       selMac.innerHTML = macDevs.map(x => `<option value="${x.id}">${x.name}${x.is_default ? ' (默认)' : ''}</option>`).join('');
     }
     const defMac = macDevs.find(x => x.is_default);
-    if (defMac && document.activeElement !== selMac) selMac.value = String(defMac.id);
+    if (!inAudioLock && defMac && document.activeElement !== selMac) selMac.value = String(defMac.id);
 
     if (d.last_action) document.getElementById('actionMsg').textContent = d.last_action;
   } catch (e) {}

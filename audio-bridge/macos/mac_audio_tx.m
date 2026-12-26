@@ -95,6 +95,12 @@ static BOOL set_default_output_device(AudioObjectID devID) {
         kAudioObjectPropertyElementMain
     };
     OSStatus st = AudioObjectSetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, sizeof(devID), &devID);
+    AudioObjectPropertyAddress sysAddr = {
+        kAudioHardwarePropertyDefaultSystemOutputDevice,
+        kAudioObjectPropertyScopeGlobal,
+        kAudioObjectPropertyElementMain
+    };
+    AudioObjectSetPropertyData(kAudioObjectSystemObject, &sysAddr, 0, NULL, sizeof(devID), &devID);
     return st == noErr;
 }
 
@@ -597,9 +603,13 @@ static void* ctrl_worker_thread(void* arg) {
                 } else if (strncmp(line, "SET_MODE ", 9) == 0) {
                     RouteMode m = str_to_mode(line + 9);
                     apply_route_mode(m, NO);
+                } else if (strncmp(line, "MODE ", 5) == 0) {
+                    RouteMode m = str_to_mode(line + 5);
+                    apply_route_mode(m, NO);
                 } else if (strncmp(line, "SET_MAC_DEV ", 12) == 0) {
                     AudioObjectID did = (AudioObjectID)strtoul(line + 12, NULL, 10);
                     if (set_default_output_device(did)) {
+                        g_last_default_out_dev = did;
                         atomic_store(&g_route_changed, 1);
                         pthread_cond_broadcast(&g_ring_cond);
                         push_mac_state_to_win();
